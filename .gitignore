@@ -1,0 +1,34 @@
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Local shop data — NEVER commit databases, backups, exports or imports
+*.db
+*.db-wal
+*.db-shm
+backend/data/
+backend/backups/
+backend/exports/
+backend/imports/
+data/
+backups/
+
+# Environment / secrets
+.env
+.env.*
+!.env.example
+
+# Frontend / Tauri build artifacts
+node_modules/
+frontend/dist/
+src-tauri/target/
+
+# Logs / OS / misc
+*.log
+.DS_Store
+Thumbs.db
