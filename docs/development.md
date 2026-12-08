@@ -1,4 +1,4 @@
-# Development workflow (target spec for Phase 1)
+# Development workflow (local inventory prototype)
 
 This is the workflow Phase 1 must implement. Commands assume Windows 11 +
 PowerShell; paths relative to the repository root.
@@ -12,12 +12,13 @@ PowerShell; paths relative to the repository root.
 ## One-time setup
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup-dev.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup-postgres.ps1
 ```
 
-Creates a project-local `.venv`, installs backend dev dependencies, and writes
-`backend/.env` **only if it does not already exist**. Never overwrites an
-existing `.env` or database.
+Creates a project-local `.venv`, installs backend dependencies, creates a local
+`backend/.env` with generated credentials if it does not exist, starts the
+Docker Compose PostgreSQL service, and runs Alembic migrations. It never replaces
+an existing `.env` or database.
 
 ## Run the backend
 
@@ -28,6 +29,24 @@ Set-Location .\backend
 
 API at `http://127.0.0.1:8000`; interactive docs at
 `http://127.0.0.1:8000/api/docs`.
+
+## Run the web prototype
+
+In another PowerShell window:
+
+```powershell
+Set-Location .\frontend
+npm.cmd install
+npm.cmd run dev
+```
+
+Open `http://127.0.0.1:5173`. Sign in with the generated username/password in
+`backend/.env`. The Vite development server proxies API requests to the local
+FastAPI service.
+
+The UI currently supports product creation/search, location creation, opening
+stock, receipt, issue, transfer, adjustments, balance review, and movement
+history. It is an inventory prototype, not a production-ready release.
 
 ## Tests & lint
 
@@ -43,12 +62,12 @@ CI (`.github/workflows/ci.yml`) runs exactly these on every push.
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
-| `GESTIPIECES_DATA_DIR` | `<repo>/backend/data` | Absolute dir for the SQLite DB (C4) |
-| `GESTIPIECES_SECRET_KEY` | dev-only value | JWT signing key — must be changed for real use |
-| `GESTIPIECES_ADMIN_USERNAME` | `admin` | Seeded admin on first start (C6) |
-| `GESTIPIECES_ADMIN_PASSWORD` | `admin` only when `DEBUG=1` | Seeded admin password |
-| `DEBUG` | `0` | Debug mode (uvicorn reload, dev defaults) |
-| `GESTIPIECES_HOST` | `127.0.0.1` | Bind address — loopback by default (C5) |
+| `AMS_DATABASE_URL` | `postgresql+psycopg://ams:ams@127.0.0.1:5432/ams` | PostgreSQL runtime connection |
+| `AMS_MIGRATION_DATABASE_URL` | runtime URL | Optional migration-only connection |
+| `AMS_ENVIRONMENT` | `development` | Runtime environment label |
+| `AMS_SECRET_KEY` | generated locally by setup | Signs short-lived local access tokens |
+| `AMS_BOOTSTRAP_ADMIN_USERNAME` | `admin` | Initial administrator username |
+| `AMS_BOOTSTRAP_ADMIN_PASSWORD` | generated locally by setup | Initial administrator password |
 
 `.env` is gitignored and must never be committed (ADR-0005).
 

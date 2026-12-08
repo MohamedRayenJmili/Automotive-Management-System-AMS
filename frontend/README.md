@@ -1,9 +1,15 @@
-# frontend/
+# AMS web prototype
 
-React + TypeScript + Vite + Tailwind UI. **Empty by design in Phase 0** — built in
-Phase 4 per [../docs/roadmap.md](../docs/roadmap.md).
+React + TypeScript + Vite interface for the local inventory API. Run from this
+directory:
 
-Expectations when it lands: axios client with `baseURL: "/api"` (see ADR-0002 — the
-backend serves `/api/...` exactly once), Vite dev proxy `/api` → `http://127.0.0.1:8000`,
-i18next fr/ar with RTL and TND formatting, production build in `dist/` served by the
-FastAPI backend.
+```powershell
+npm.cmd install
+npm.cmd run dev
+```
+
+Open `http://127.0.0.1:5173`. Vite proxies `/api` requests to
+`http://127.0.0.1:8000`.
+
+Build the static bundle with `npm.cmd run build`. When `frontend/dist` exists,
+FastAPI serves the production UI at `/`.

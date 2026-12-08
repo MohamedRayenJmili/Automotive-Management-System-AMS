@@ -1,6 +1,6 @@
 # ADR-0005 — Data policy: local SQLite, tested backups, nothing shop-related in git
 
-**Status:** accepted (Phase 0)
+**Status:** superseded by ADR-0007 for AMS V1 persistence
 
 ## Context
 
