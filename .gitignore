@@ -6,6 +6,7 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 .mypy_cache/
+*.tsbuildinfo
 
 # Local shop data — NEVER commit databases, backups, exports or imports
 *.db

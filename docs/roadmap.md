@@ -15,37 +15,50 @@ verified by running, not by code existing.
 **Exit check:** fresh clone contains docs only; `git status` clean; no secrets or
 data files anywhere in history.
 
-## Phase 1 — Backend + DB baseline (first code)
+## Phase 1 — Database architecture (complete, pending owner review)
 
-- `backend/`: `pyproject.toml` (or requirements), `app/core/` (config with
-  env vars & absolute paths per C4, database engine with WAL + foreign keys +
-  backup helper per C8, security: JWT + password hashing), `app/models/`
-  (User, Societe — tz-aware per C2), `app/api/` (auth router: login/me/users;
-  settings router: societe + backup endpoint; health route), `app/main.py`
-  mounting the aggregate router once per C1.
-- Startup seed per C6. Lazy-import rule C3 respected from day one.
-- `backend/tests/`: smoke tests per C7 (health, login, no `/api/api`, produits
-  route exists) against a temp DB.
-- `scripts/setup-dev.ps1`, `backend/.env.example`, CI workflow
+- Complete database design proposal in `docs/DATABASE_DESIGN.md`.
+- Resolve PostgreSQL versus SQLite conflict before implementing migrations.
+
+## Phase 2 — PostgreSQL foundation
+
+- `backend/`: `pyproject.toml`, `app/core/` (PostgreSQL configuration and
+  session management), `app/models/` (V1 SQLAlchemy entities with UTC-aware
+  timestamps), Alembic migrations, and `backend/tests/` (PostgreSQL fixtures and
+  constraints).
+- PostgreSQL development environment: installed server or Docker Compose,
+  least-privilege runtime role, migration role, and environment-based URLs.
+- Initial seed data for units and permissions after unresolved data decisions are
+  approved.
+- `scripts/setup-postgres.ps1`, `backend/.env.example`, CI workflow
   `.github/workflows/ci.yml` (ruff + pytest).
 
-**Exit check:** from a fresh clone on a clean Windows machine — run setup, start
-uvicorn, `GET /api/health` → 200, `POST /api/auth/login` with the seeded admin →
-token, `GET /api/produits` → 200 (empty list), `pytest` green, CI green.
+**Exit check:** PostgreSQL is created on a clean machine, Alembic upgrade and
+downgrade succeed, models match the migration, foreign-key and uniqueness tests
+pass, UTC timestamp tests pass, and PostgreSQL integration tests are green.
 
-## Phase 2 — Protect local business data
+## Phase 3 — Existing SQLite migration
 
-- Stable, explicit data directory policy; manual + scheduled backup, retention,
-  and a **tested restore to a clean folder**.
-- Migration script v1 (`gp2/gestipieces.db`) → v3 schema; tested on a **copy**,
-  row counts and totals compared, original never touched.
-- Role permission checks (clerk vs owner) covered by tests.
+- Read-only inspection report completed in `docs/MIGRATION_REPORT.md`; the
+  repeatable inspector is `scripts/inspect_legacy_sqlite.py`.
+- Preflight found legacy stock-location and current-stock reconciliation
+  decisions that must be resolved before implementing/running the importer.
+- Preserve the original and make a separately verified backup before target
+  writes. Sales/purchasing/payment rows require an approved preservation plan
+  because those modules are outside the V1 schema.
+- Import and role-permission checks remain pending the migration decisions.
 
-**Exit check:** restore a backup on a clean profile and reconcile users, products
-and document totals; migration diff report on a copy of the real v1 DB.
+**Exit check:** import a verified copy with no unresolved rows, compare source
+and destination counts/totals, reconcile the inventory ledger, test repeatability,
+and verify backup restoration and access controls.
 
-## Phase 3 — Core shop workflows (backend)
+## Phase 4 — Core shop workflows (backend)
 
+- The first inventory-only functional prototype is implemented: authenticated
+  product create/search/update, storage locations, and ledger-backed inventory
+  transactions with balances and movement history.
+- The production PostgreSQL migration has not yet been executed in this
+  environment; run it and complete PostgreSQL integration tests before real use.
 - Produits CRUD + search + price calculator; marques/categories.
 - Tiers CRUD. Documents: create/edit/validate/cancel for vente & achat, line
   totals, VAT regime, stamp duty, sequential numbering, stock movements, PDF
@@ -57,7 +70,7 @@ and document totals; migration diff report on a copy of the real v1 DB.
 stock, print invoice) completed via API tests with synthetic data — no hand edits
 in the DB.
 
-## Phase 4 — Frontend
+## Phase 5 — Frontend
 
 - React + TS + Vite + Tailwind + shadcn-style components, react-router, axios
   client with baseURL `/api`, TanStack Query, zustand, i18next fr/ar + RTL + TND.
@@ -68,7 +81,7 @@ in the DB.
 **Exit check:** owner and clerk complete the Phase-3 scenario through the UI;
 `npm run build` green and served by the backend; UI/API integration tests.
 
-## Phase 5 — Reports, compliance, polish
+## Phase 6 — Reports, compliance, polish
 
 - Monthly declarations export (XLSX), dashboard KPIs, audit trail UI, error
   reporting, full fr/ar translation review.
@@ -76,7 +89,7 @@ in the DB.
 
 **Exit check:** monthly figures reconcile with an independent calculation.
 
-## Phase 6 — Windows desktop package
+## Phase 7 — Windows desktop package
 
 - Tauri v2 shell + Rust entrypoint (written and compiled on Windows this time),
   Python sidecar launch, loopback-only binding, persistent data dir outside the
@@ -85,7 +98,7 @@ in the DB.
 **Exit check:** installer works on a clean Windows machine; upgrade preserves the
 DB; app starts/stops cleanly.
 
-## Phase 7 — DevOps: CI releases & safe updates
+## Phase 8 — DevOps: CI releases & safe updates
 
 - GitHub Actions build/release workflow validated on a clean Windows runner;
   versioned releases; Tauri updater keys/signatures; rollback + manual update
@@ -96,7 +109,7 @@ data; release assets contain no secrets and no DB files.
 
 ## Explicit non-goals for now
 
-- No hosted/cloud database (SQLite stays unless a measured need appears; SQL
-  Server Express is the documented future option, decided only with evidence).
+- No hosted/cloud database. PostgreSQL remains local for V1; centralized or
+  distributed database models require a later architecture decision.
 - No auto-update before Phase 7; no code-signing certificate purchase before
   packaging works (Tauri signing keys are free; Authenticode is optional).

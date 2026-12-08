@@ -10,15 +10,14 @@ from a real failure.
 
 | Layer | Technology | Role |
 |-------|-----------|------|
-| Desktop shell | Tauri v2 + Rust (Phase 6) | Windows window, installer, future updater. Not built before Phase 6. |
-| UI | React + TypeScript + Vite + Tailwind (Phase 4) | Login, produits, tiers, documents, stock, imports, declarations, settings, dashboard. |
-| API | Python 3.11+ / FastAPI (Phases 1–3) | Auth, validation, business rules, PDF/export, DB access. |
-| Persistence | SQLModel / SQLAlchemy + SQLite | All shop data in one SQLite file on the shop PC. |
+| Desktop shell | Tauri v2 + Rust (Phase 7) | Windows window, installer, future updater. Not built before packaging phase. |
+| UI | React + TypeScript + Vite (prototype) | Login, product search/create, locations, stock movements, balances, movement history. |
+| API | Python 3.11+ / FastAPI (prototype) | Local auth, inventory endpoints, validation, transaction posting, database access. |
+| Persistence | SQLAlchemy + PostgreSQL | One local PostgreSQL database for the initial shop deployment. |
 | Tooling | PowerShell scripts, GitHub Actions | Setup, backup, CI, releases. |
 
 **Data flow:** shop user → React UI → local API (`http://127.0.0.1:8000/api/...`)
-→ SQLModel → SQLite file. Git/GitHub sits entirely outside this path: code and
-installers only.
+→ SQLAlchemy → local PostgreSQL. Git/GitHub sits outside the runtime data path.
 
 ## Mandatory conventions
 
@@ -38,26 +37,24 @@ installers only.
   error message if unavailable. The application must always import and start on a
   bare Windows PC; PDF generation is a feature that can degrade, not a boot
   requirement.
-- **C4 — Absolute, env-configurable paths.** `DATA_DIR`, `BACKUPS_DIR`,
-  `EXPORTS_DIR`, `IMPORTS_DIR` are resolved to absolute paths from settings at
-  startup, defaulting under `backend/`, overridable via `GESTIPIECES_DATA_DIR`.
-  `DATABASE_URL` is built from the absolute data dir. Never a relative
-  `sqlite:///./data/...` URL — the DB location must not depend on the current
-  working directory.
-- **C5 — Loopback binding by default.** The API binds `127.0.0.1` unless
-  `GESTIPIECES_HOST` is explicitly set (e.g. for a deliberate local-network use
-  case).
-- **C6 — Startup seed.** On startup, if the `users` table is empty, create an
-  admin user from `GESTIPIECES_ADMIN_USERNAME` / `GESTIPIECES_ADMIN_PASSWORD`
-  (dev default `admin`/`admin` only when `DEBUG=1`, with a printed warning to
-  change it). Also seed a default `societe` row if absent. This must never crash
-  startup — see C2.
-- **C7 — Tests are part of every phase.** pytest + FastAPI `TestClient` against a
-  temporary SQLite DB (path injected via env before import). Minimum smoke set:
+- **C4 — Environment-configurable database settings.** PostgreSQL connection URLs
+  use `AMS_DATABASE_URL` and migration URLs use `AMS_MIGRATION_DATABASE_URL`.
+  Use absolute, environment-configurable paths for export/import/backup artifacts
+  if they are introduced; never derive their location from an untrusted working
+  directory.
+- **C5 — Loopback binding by default.** Run Uvicorn on `127.0.0.1`. Deliberate
+  LAN access requires a reviewed network and authentication configuration.
+- **C6 — Explicit first-admin bootstrap.** If the database has no users and
+  `AMS_BOOTSTRAP_ADMIN_PASSWORD` is configured, startup creates the initial
+  organization, shop, admin, role, permissions, and missing reference units.
+  Never use a default production password. The setup script generates local
+  secrets and does not overwrite an existing `backend/.env`.
+- **C7 — Tests are part of every phase.** pytest against PostgreSQL plus FastAPI
+  `TestClient` smoke tests where the API exists. Minimum smoke set:
   `GET /api/health`, `POST /api/auth/login`, `GET /api/produits`, and the C1
   no-double-prefix assertion. CI runs lint (ruff) + pytest on every push.
-- **C8 — Backups use the SQLite online backup API** into `backend/backups/`
-  (gitignored), with a tested restore-to-clean-folder procedure before live use.
+- **C8 — PostgreSQL backups use a tested dump/restore procedure** with protected
+  local storage and a restore-to-clean-database test before live use.
 - **C9 — Tunisia defaults:** devise TND, TVA 19%, fiscal stamp (timbre) settings,
   fr/ar i18n with RTL support, sequential document numbering per type. Calculations
   and legal wording must be validated with the shop's accountant before real
@@ -65,7 +62,7 @@ installers only.
 
 ## Business data model (target)
 
-Defined in `backend/app/models/` during Phase 1–3:
+Defined in `backend/app/models/`:
 
 - **Users & roles** — clerk / owner / admin, active flag, JWT auth.
 - **Societe & settings** — company info, tax IDs, TVA regime, stamp duty, numbering counters.
@@ -81,3 +78,8 @@ Defined in `backend/app/models/` during Phase 1–3:
   a purchase increases it; each records a stock movement. Cancelling reverses them.
 - Payments: amount must be > 0 and ≤ outstanding; status impayé → partiel → payé.
 - Inventory count writes an adjustment movement and updates product stock.
+
+The first prototype implements product create/search, shop-scoped storage
+locations, and atomic receipt/issue/transfer/adjustment posting with a ledger and
+balance projection. Sales/purchasing and their document workflows are not part of
+this prototype.

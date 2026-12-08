@@ -305,7 +305,7 @@ Declare `UNIQUE (organization_id, shop_id, id)` for composite references. The pa
 
 PK: `(shop_id, product_id, storage_location_id)`. Composite FKs ensure that shop and product belong to `organization_id`, and location belongs to `(organization_id, shop_id)`. Delete a zero balance only through a controlled maintenance/reconciliation operation; do not use cascades.
 
-No `quantity >= 0` constraint is proposed because negative-stock policy is unresolved. The stock-writing service must enforce the approved policy while holding the balance row lock. Balances are a projection, not the historical source of truth.
+The first prototype rejects operations that would make a location balance negative, matching the existing repository's documented stock rule. A database check constraint and locked stock-writing service enforce this. This is a conservative prototype policy; any future permission to go negative requires explicit owner approval and a reviewed migration. Balances are a projection, not the historical source of truth.
 
 #### `inventory.inventory_transactions`
 
@@ -502,7 +502,7 @@ Do not add indexes automatically to every FK or speculative future query. Review
 
 These are not to be silently decided by implementation.
 
-1. **Negative stock:** Are issues/transfers allowed to take a location or shop below zero? If yes, should the limit apply per location or total shop? What roles may override it?
+1. **Negative stock:** The first prototype rejects operations below zero, matching the prior repository's documented behavior. Confirm whether this remains the long-term rule and whether any permissioned override should ever exist.
 2. **Fractional quantities:** Which units allow fractions, at what precision, and are conversions needed? Confirm or replace `NUMERIC(18,3)` and `units.decimal_places`.
 3. **Product ownership:** Is a product catalog shared across all shops of one organization, or can each shop maintain a separate catalog? Are catalogs shared across separate organizations ever needed?
 4. **Identifier uniqueness:** Can an OEM/aftermarket/barcode identifier map to multiple products? Is `source_brand_id` sufficient namespace context? Are supplier references needed in V1 despite no supplier module?
@@ -522,11 +522,11 @@ These are not to be silently decided by implementation.
 
 ## 11. Existing SQLite migration plan and risks
 
-No source SQLite database or Python source was present in the repository's tracked-file listing available during this task. The source schema, record counts, workflows, data quality, and location conventions have therefore not been inspected. No mapping or claim of migration compatibility is made here.
+The existing SQLite database has since been inspected read-only; see the factual preflight in [MIGRATION_REPORT.md](./MIGRATION_REPORT.md). The source contains 239 products and 41 movement rows, as well as sales/purchasing/payment tables outside V1. No import has been performed. The source does not contain a product placement field, 207 products have no movement rows, and one product's current quantity disagrees with its latest movement snapshot. These facts prevent a safe automatic import until the decisions in the report are approved.
 
 Before any import:
 
-1. Locate and identify the actual SQLite database and application version with the owner. Never modify the original.
+1. Confirm which byte-identical legacy database copy is authoritative and identify its application version with the owner. Never modify the original.
 2. Make a separate, verified backup copy; preserve the original file and record its hash and provenance.
 3. Inspect the schema and application workflows read-only. Record source tables, columns, indexes, constraints, row counts, and SQLite version.
 4. Profile duplicate/blank references, brand variants, location formats, nulls, invalid or negative quantities, and numeric precision. Produce a report before assigning records.

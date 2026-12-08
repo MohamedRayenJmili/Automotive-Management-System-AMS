@@ -1,6 +1,6 @@
 # ADR-0001 — Local-first stack
 
-**Status:** accepted (Phase 0)
+**Status:** superseded by ADR-0007 for AMS V1 persistence
 
 ## Context
 
