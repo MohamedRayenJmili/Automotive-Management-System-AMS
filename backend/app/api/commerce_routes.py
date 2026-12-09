@@ -45,11 +45,60 @@ commerce_router = APIRouter()
 logger = logging.getLogger(__name__)
 MONEY_SCALE = Decimal("0.001")
 ZERO = Decimal("0")
+MINIMUM_PROFIT_FACTOR = Decimal("1.10")
 PAYMENT_METHODS = {"cash", "card", "bank_transfer", "cheque", "other"}
 
 
 def _money(value: Decimal) -> Decimal:
     return value.quantize(MONEY_SCALE, rounding=ROUND_HALF_UP)
+
+
+def _validate_minimum_profit(
+    lines: list[BusinessDocumentLine],
+    user: User,
+    session: Session,
+    tax_mode: str,
+) -> None:
+    price_basis = "HT" if tax_mode == "assujetti" else "TTC"
+    products = {
+        product.id: product
+        for product in session.scalars(
+            select(Product)
+            .where(
+                Product.id.in_({line.product_id for line in lines}),
+                Product.organization_id == user.organization_id,
+                Product.is_active.is_(True),
+            )
+            .order_by(Product.id)
+            .with_for_update()
+        )
+    }
+    for line in lines:
+        product = products.get(line.product_id)
+        if product is None:
+            raise HTTPException(status_code=409, detail="A document product is no longer active.")
+        if product.purchase_price is None:
+            if line.discount_amount > ZERO:
+                raise HTTPException(
+                    status_code=422,
+                    detail=(
+                        f"{product.internal_reference} has no recorded purchase price; "
+                        "a remise cannot be applied until its cost is known."
+                    ),
+                )
+            continue
+        minimum_revenue = _money(
+            line.quantity * product.purchase_price * MINIMUM_PROFIT_FACTOR
+        )
+        if line.taxable_amount < minimum_revenue:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"{product.internal_reference} must sell for at least "
+                    f"{_money(product.purchase_price * MINIMUM_PROFIT_FACTOR)} per unit "
+                    f"{price_basis} to preserve the 10% minimum profit."
+                ),
+            )
 
 
 def _audit(
@@ -139,6 +188,8 @@ def _document_read(document: BusinessDocument, session: Session) -> BusinessDocu
         third_party_id=document.third_party_id,
         currency=document.currency,
         tax_regime=document.tax_regime,
+        tax_mode=document.tax_mode,
+        settlement_method=document.settlement_method,
         reference_number=document.reference_number,
         document_date=document.document_date,
         subtotal=document.subtotal,
@@ -170,7 +221,7 @@ def _validate_party_for_document(
     )
     if party is None:
         raise HTTPException(status_code=422, detail="Active customer or supplier not found.")
-    expected_type = "customer" if document_type == "sale" else "supplier"
+    expected_type = "supplier" if document_type == "purchase" else "customer"
     if party.party_type not in (expected_type, "both"):
         raise HTTPException(status_code=422, detail=f"This document requires a {expected_type}.")
     return party
@@ -184,6 +235,17 @@ def _replace_document_lines(
 ) -> list[BusinessDocumentLine]:
     if payload.document_type != document.document_type:
         raise HTTPException(status_code=422, detail="Document type cannot be changed.")
+    if payload.document_type != "sale" and payload.settlement_method is not None:
+        raise HTTPException(
+            status_code=422, detail="Only sales can have a settlement method."
+        )
+    if payload.tax_mode == "non_assujetti" and any(
+        line.tax_rate != ZERO for line in payload.lines
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail="Non-assujetti documents cannot include TVA rates.",
+        )
     _validate_party_for_document(payload.third_party_id, document.document_type, user, session)
     # Drafts are editable; snapshot product labels and prices so validated history is stable.
     session.query(BusinessDocumentLine).filter(
@@ -204,18 +266,15 @@ def _replace_document_lines(
             raise HTTPException(
                 status_code=422, detail="A document product is inactive or unknown."
             )
+        is_outgoing = document.document_type in ("sale", "quote")
         expected_location = (
-            line.source_location_id
-            if document.document_type == "sale"
-            else line.destination_location_id
+            line.source_location_id if is_outgoing else line.destination_location_id
         )
         forbidden_location = (
-            line.destination_location_id
-            if document.document_type == "sale"
-            else line.source_location_id
+            line.destination_location_id if is_outgoing else line.source_location_id
         )
         if expected_location is None or forbidden_location is not None:
-            action = "source" if document.document_type == "sale" else "destination"
+            action = "source" if is_outgoing else "destination"
             raise HTTPException(
                 status_code=422,
                 detail=f"Each document line requires only its {action} location.",
@@ -235,10 +294,10 @@ def _replace_document_lines(
         unit_price = line.unit_price
         if unit_price is None:
             unit_price = (
-                product.sale_price if document.document_type == "sale" else product.purchase_price
+                product.sale_price if is_outgoing else product.purchase_price
             )
         if unit_price is None:
-            side = "sale" if document.document_type == "sale" else "purchase"
+            side = "sale" if is_outgoing else "purchase"
             raise HTTPException(
                 status_code=422,
                 detail=f"Set a {side} price on the product or provide a line price.",
@@ -248,7 +307,8 @@ def _replace_document_lines(
         raw_lines.append((line, product, unit_price, net_amount))
 
     subtotal = _money(subtotal)
-    discount_amount = _money(subtotal * payload.discount_percent / Decimal("100"))
+    discount_percent = payload.discount_percent
+    discount_amount = _money(subtotal * discount_percent / Decimal("100"))
     remaining_discount = discount_amount
     remaining_subtotal = subtotal
     prepared_lines: list[BusinessDocumentLine] = []
@@ -265,7 +325,11 @@ def _replace_document_lines(
         remaining_discount -= line_discount
         remaining_subtotal -= net_amount
         taxable_amount = max(ZERO, net_amount - line_discount)
-        tax_amount = _money(taxable_amount * line.tax_rate / Decimal("100"))
+        tax_amount = (
+            _money(taxable_amount * line.tax_rate / Decimal("100"))
+            if payload.tax_mode == "assujetti"
+            else ZERO
+        )
         total_amount = taxable_amount + tax_amount
         prepared_lines.append(
             BusinessDocumentLine(
@@ -280,7 +344,7 @@ def _replace_document_lines(
                 unit_id=product.unit_id,
                 quantity=line.quantity,
                 unit_price=unit_price,
-                tax_rate=line.tax_rate,
+                tax_rate=line.tax_rate if payload.tax_mode == "assujetti" else ZERO,
                 source_location_id=line.source_location_id,
                 destination_location_id=line.destination_location_id,
                 net_amount=net_amount,
@@ -297,11 +361,13 @@ def _replace_document_lines(
     document.third_party_id = payload.third_party_id
     document.currency = payload.currency
     document.tax_regime = payload.tax_regime.strip() if payload.tax_regime else None
+    document.tax_mode = payload.tax_mode
+    document.settlement_method = payload.settlement_method
     document.reference_number = (
         payload.reference_number.strip() if payload.reference_number else None
     )
     document.document_date = payload.document_date or datetime.now(UTC)
-    document.discount_percent = payload.discount_percent
+    document.discount_percent = discount_percent
     document.subtotal = subtotal
     document.discount_amount = discount_amount
     document.tax_amount = _money(tax_total)
@@ -337,7 +403,7 @@ def _allocate_document_number(document: BusinessDocument, session: Session) -> s
     ).returning(DocumentSequence.next_number)
     next_number = session.scalar(statement)
     issued_number = 1 if next_number == 2 else next_number - 1
-    prefix = "VTE" if document.document_type == "sale" else "ACH"
+    prefix = {"sale": "VTE", "purchase": "ACH", "quote": "DEV"}[document.document_type]
     return f"{prefix}-{year}-{issued_number:06d}"
 
 
@@ -349,6 +415,9 @@ def _post_document_stock(
     *,
     reverse: bool = False,
 ) -> InventoryTransaction | None:
+    if document.document_type == "quote":
+        return None
+
     effects: dict[tuple[UUID, UUID], Decimal] = {}
     line_locations: list[tuple[BusinessDocumentLine, UUID | None, UUID | None]] = []
     for line in lines:
@@ -555,6 +624,8 @@ def create_document(
         shop_id=payload.shop_id,
         document_type=payload.document_type,
         status="draft",
+        tax_mode=payload.tax_mode,
+        settlement_method=payload.settlement_method,
         created_by=user.id,
         document_date=payload.document_date or datetime.now(UTC),
     )
@@ -585,7 +656,7 @@ def create_document(
 @commerce_router.get("/documents", response_model=list[BusinessDocumentRead])
 def list_documents(
     shop_id: UUID,
-    document_type: str | None = Query(default=None, pattern="^(sale|purchase)$"),
+    document_type: str | None = Query(default=None, pattern="^(sale|purchase|quote)$"),
     document_status: str | None = Query(
         default=None, alias="status", pattern="^(draft|validated|cancelled)$"
     ),
@@ -664,12 +735,40 @@ def validate_document(
     if not lines:
         raise HTTPException(status_code=422, detail="A document must contain at least one line.")
     try:
+        if document.document_type in ("sale", "quote"):
+            _validate_minimum_profit(lines, user, session, document.tax_mode)
         document.document_number = _allocate_document_number(document, session)
         document.validated_at = datetime.now(UTC)
         document.validated_by = user.id
         document.status = "validated"
         transaction = _post_document_stock(document, lines, user, session)
         document.inventory_transaction_id = transaction.id if transaction else None
+        if document.document_type == "sale" and document.settlement_method is not None:
+            payment = Payment(
+                id=uuid4(),
+                organization_id=document.organization_id,
+                shop_id=document.shop_id,
+                document_id=document.id,
+                amount=document.total_amount,
+                payment_method=document.settlement_method,
+                payment_date=datetime.now(UTC),
+                status="posted",
+                created_by=user.id,
+            )
+            session.add(payment)
+            _audit(
+                session,
+                user,
+                shop_id,
+                "commerce.payment.created",
+                "payment",
+                payment.id,
+                {
+                    "document_id": str(document.id),
+                    "amount": str(payment.amount),
+                    "source": "document_validation",
+                },
+            )
         _audit(
             session,
             user,
@@ -782,6 +881,8 @@ def create_document_payment(
     document = _document_or_404(document_id, shop_id, user, session)
     if document.status != "validated":
         raise HTTPException(status_code=409, detail="Payments require a validated document.")
+    if document.document_type == "quote":
+        raise HTTPException(status_code=409, detail="Quotes cannot receive payments.")
     document = session.scalar(
         select(BusinessDocument).where(BusinessDocument.id == document_id).with_for_update()
     )

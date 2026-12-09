@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
+import { SalesWorkspace } from "./SalesWorkspace";
 import {
   api,
   Balance,
+  Brand,
   Location,
   Login,
   Movement,
@@ -11,9 +13,13 @@ import {
   User,
 } from "./api";
 
-type View = "overview" | "products" | "stock" | "activity" | "accounts";
+type View = "overview" | "products" | "stock" | "activity" | "accounts" | "sales";
 
 const numberFormat = new Intl.NumberFormat("en-US", { maximumFractionDigits: 3 });
+const priceFormat = new Intl.NumberFormat("fr-TN", {
+  minimumFractionDigits: 3,
+  maximumFractionDigits: 3,
+});
 const transactionLabels: Record<string, string> = {
   initial_stock: "Opening stock",
   receipt: "Stock received",
@@ -28,6 +34,7 @@ function App() {
   const [shopId, setShopId] = useState<string | null>(null);
   const [view, setView] = useState<View>("overview");
   const [products, setProducts] = useState<Product[]>([]);
+  const [brands, setBrands] = useState<Brand[]>([]);
   const [balances, setBalances] = useState<Balance[]>([]);
   const [locations, setLocations] = useState<Location[]>([]);
   const [movements, setMovements] = useState<Movement[]>([]);
@@ -38,15 +45,17 @@ function App() {
   const [notice, setNotice] = useState("");
   const [showAdminPasswordReset, setShowAdminPasswordReset] = useState(false);
   const [showProduct, setShowProduct] = useState(false);
+  const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [showLocation, setShowLocation] = useState(false);
   const [showMovement, setShowMovement] = useState(false);
+  const [movementProductId, setMovementProductId] = useState<string | null>(null);
 
   const loadData = useCallback(async () => {
     if (!token || !shopId) return;
     setError("");
     try {
       const query = `?shop_id=${encodeURIComponent(shopId)}`;
-      const [productResponse, locationResponse, balanceResponse, movementResponse, unitResponse] =
+      const [productResponse, locationResponse, balanceResponse, movementResponse, unitResponse, brandResponse] =
         await Promise.all([
           api<{ items: Product[]; total: number }>(
             `/products${query}&limit=200`,
@@ -56,12 +65,14 @@ function App() {
           api<Balance[]>(`/inventory/balances${query}`, token),
           api<Movement[]>(`/inventory/movements${query}&limit=100`, token),
           api<Unit[]>("/units", token),
+          api<Brand[]>(`/brands${query}`, token),
         ]);
       setProducts(productResponse.items);
       setLocations(locationResponse);
       setBalances(balanceResponse);
       setMovements(movementResponse);
       setUnits(unitResponse);
+      setBrands(brandResponse);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not load inventory.");
     }
@@ -263,6 +274,9 @@ function App() {
           <NavButton active={view === "activity"} onClick={() => setView("activity")} icon="↗">
             Movement history
           </NavButton>
+          <NavButton active={view === "sales"} onClick={() => setView("sales")} icon="▣">
+            Sales & quotes
+          </NavButton>
           {user.is_admin && (
             <NavButton active={view === "accounts"} onClick={() => setView("accounts")} icon="♙">
               User accounts
@@ -284,7 +298,9 @@ function App() {
 
       <main className="main-content">
         <header className="topbar">
-          <div className="breadcrumb">Workspace <span>/</span> Inventory</div>
+          <div className="breadcrumb">
+            Workspace <span>/</span> {view === "sales" ? "Sales & quotes" : "Inventory"}
+          </div>
           <div className="topbar-right">
             <span className="offline-pill"><span /> Local shop</span>
             <div className="date-label">{new Date().toLocaleDateString(undefined, {
@@ -298,16 +314,25 @@ function App() {
             <div>
               <p className="eyebrow">INVENTORY MANAGEMENT</p>
               <h1>{viewTitle(view)}</h1>
-              <p className="muted">A clear view of your products, stock and movements.</p>
+              <p className="muted">
+                {view === "sales"
+                  ? "Prepare customer invoices and quotes, apply the selected tax treatment, and print."
+                  : "A clear view of your products, stock and movements."}
+              </p>
             </div>
-            <div className="heading-actions">
-              <button className="button button-outline" onClick={() => setShowLocation(true)}>
-                <span>＋</span> Add location
-              </button>
-              <button className="button button-primary" onClick={() => setShowMovement(true)}>
-                <span>⇄</span> Stock movement
-              </button>
-            </div>
+            {view !== "sales" && (
+              <div className="heading-actions">
+                <button className="button button-outline" onClick={() => setShowLocation(true)}>
+                  <span>＋</span> Add location
+                </button>
+                <button className="button button-primary" onClick={() => {
+                  setMovementProductId(null);
+                  setShowMovement(true);
+                }}>
+                  <span>⇄</span> Stock movement
+                </button>
+              </div>
+            )}
           </div>
 
           {error && <div className="alert alert-error" role="alert">{error}</div>}
@@ -331,7 +356,16 @@ function App() {
                   action={<button className="button button-primary button-small" onClick={() => setShowProduct(true)}>＋ New product</button>}
                 />
                 <SearchBox value={search} onChange={setSearch} />
-                <ProductTable products={visibleProducts.slice(0, 6)} onSelect={() => setView("products")} />
+                <ProductTable
+                  products={visibleProducts.slice(0, 6)}
+                  balances={balances}
+                  onSelect={() => setView("products")}
+                  onEdit={setEditingProduct}
+                  onPlaceStock={(product) => {
+                    setMovementProductId(product.id);
+                    setShowMovement(true);
+                  }}
+                />
                 <button className="text-button" onClick={() => setView("products")}>View all products <span>→</span></button>
               </section>
               <section className="panel activity-panel">
@@ -346,11 +380,19 @@ function App() {
             <section className="panel">
               <PanelHeading
                 title="All products"
-                subtitle={`${products.length} active catalogue items`}
+                subtitle={`${products.length} active catalogue items; maintain purchase and sale prices to protect the minimum profit.`}
                 action={<button className="button button-primary button-small" onClick={() => setShowProduct(true)}>＋ New product</button>}
               />
               <SearchBox value={search} onChange={setSearch} />
-              <ProductTable products={visibleProducts} />
+              <ProductTable
+                products={visibleProducts}
+                balances={balances}
+                onEdit={setEditingProduct}
+                onPlaceStock={(product) => {
+                  setMovementProductId(product.id);
+                  setShowMovement(true);
+                }}
+              />
             </section>
           )}
 
@@ -412,6 +454,17 @@ function App() {
             </section>
           )}
 
+          {view === "sales" && (
+            <SalesWorkspace
+              token={token}
+              shopId={shopId}
+              products={products}
+              locations={locations}
+              balances={balances}
+              onInventoryChanged={loadData}
+            />
+          )}
+
           <footer className="page-footer">
             <span>AMS <span className="brand-dot">.</span> Inventory prototype</span>
             <span>Stock changes are recorded as transactions.</span>
@@ -424,9 +477,25 @@ function App() {
           token={token}
           shopId={shopId}
           units={units}
+          brands={brands}
+          onBrandCreated={(brand) => setBrands((current) => [...current, brand].sort((a, b) => a.name.localeCompare(b.name)))}
           onSaved={async () => {
             setShowProduct(false);
             setNotice("Product added to the catalogue.");
+            await loadData();
+          }}
+        />
+      </Modal>}
+      {editingProduct && <Modal title={`Edit product · ${editingProduct.internal_reference}`} onClose={() => setEditingProduct(null)}>
+        <ProductPriceForm
+          token={token}
+          shopId={shopId}
+          product={editingProduct}
+          brands={brands}
+          onBrandCreated={(brand) => setBrands((current) => [...current, brand].sort((a, b) => a.name.localeCompare(b.name)))}
+          onSaved={async () => {
+            setEditingProduct(null);
+            setNotice("Product details and prices updated.");
             await loadData();
           }}
         />
@@ -442,14 +511,19 @@ function App() {
           }}
         />
       </Modal>}
-      {showMovement && <Modal title="Record stock movement" onClose={() => setShowMovement(false)}>
+      {showMovement && <Modal title={movementProductId ? "Place stock for product" : "Record stock movement"} onClose={() => {
+        setShowMovement(false);
+        setMovementProductId(null);
+      }}>
         <MovementForm
           token={token}
           shopId={shopId}
           products={products}
           locations={locations}
+          initialProductId={movementProductId ?? undefined}
           onSaved={async () => {
             setShowMovement(false);
+            setMovementProductId(null);
             setNotice("Inventory transaction posted.");
             await loadData();
           }}
@@ -466,6 +540,7 @@ function viewTitle(view: View) {
     stock: "Stock & locations",
     activity: "Movement history",
     accounts: "User accounts",
+    sales: "Sales & quotes",
   }[view];
 }
 
@@ -498,18 +573,38 @@ function SearchBox(props: { value: string; onChange: (value: string) => void }) 
   </label>;
 }
 
-function ProductTable(props: { products: Product[]; onSelect?: () => void }) {
+function ProductTable(props: {
+  products: Product[];
+  balances: Balance[];
+  onSelect?: () => void;
+  onEdit?: (product: Product) => void;
+  onPlaceStock?: (product: Product) => void;
+}) {
   if (props.products.length === 0) return <EmptyState title="No products found" text="Try another search or add your first product." />;
   return <div className="table-scroll">
     <table>
-      <thead><tr><th>Product</th><th>Brand</th><th className="align-right">Available</th><th>Status</th></tr></thead>
+      <thead><tr><th>Product</th><th>Brand</th><th>Locations</th><th className="align-right">Purchase (TND)</th><th className="align-right">Sale (TND)</th><th className="align-right">Available</th><th>Status</th>{(props.onEdit || props.onPlaceStock) && <th></th>}</tr></thead>
       <tbody>{props.products.map((product) => {
         const low = product.minimum_stock !== null && Number(product.stock_quantity) <= Number(product.minimum_stock);
+        const placements = props.balances.filter((balance) => balance.product_id === product.id && Number(balance.quantity) > 0);
         return <tr key={product.id} onClick={props.onSelect} className={props.onSelect ? "clickable-row" : ""}>
-          <td><strong>{product.internal_reference}</strong><span className="cell-subtitle">{product.designation}</span></td>
+          <td><strong>{product.internal_reference}</strong><span className="cell-subtitle">{product.designation}</span>{product.description && <span className="cell-subtitle product-description" title={product.description}>{product.description}</span>}</td>
           <td>{product.brand_name ?? <span className="muted">—</span>}</td>
+          <td>{placements.length ? placements.map((placement) => <span className="product-placement" key={placement.location_id}>{placement.location_code} · {numberFormat.format(Number(placement.quantity))}</span>) : <span className="muted">Not placed</span>}</td>
+          <td className="align-right quantity">{product.purchase_price === null ? <span className="status-low">Not set</span> : priceFormat.format(Number(product.purchase_price))}</td>
+          <td className="align-right quantity">{product.sale_price === null ? "—" : priceFormat.format(Number(product.sale_price))}</td>
           <td className="align-right quantity">{numberFormat.format(Number(product.stock_quantity))} <span className="unit-label">{product.unit_code}</span></td>
           <td><span className={`status-pill ${low ? "status-low" : "status-active"}`}><span />{low ? "Low stock" : "In stock"}</span></td>
+          {(props.onEdit || props.onPlaceStock) && <td className="align-right product-row-actions">
+            {props.onEdit && <button className="button button-outline button-small" type="button" onClick={(event) => {
+              event.stopPropagation();
+              props.onEdit?.(product);
+            }}>Edit product</button>}
+            {props.onPlaceStock && <button className="button button-outline button-small" type="button" onClick={(event) => {
+              event.stopPropagation();
+              props.onPlaceStock?.(product);
+            }}>Place stock</button>}
+          </td>}
         </tr>;
       })}</tbody>
     </table>
@@ -573,26 +668,269 @@ function FormShell(props: { onSubmit: (event: FormEvent<HTMLFormElement>) => Pro
   </form>;
 }
 
-function ProductForm(props: { token: string; shopId: string; units: Unit[]; onSaved: () => Promise<void> }) {
+type ProductPricingScenario = "inherited" | "private" | "supplier" | "manual";
+
+function roundPrice(value: number) {
+  return Math.round((value + Number.EPSILON) * 1000) / 1000;
+}
+
+function defaultMargin(purchasePrice: string) {
+  return purchasePrice !== "" && Number(purchasePrice) >= 100 ? 30 : 35;
+}
+
+function suggestedSupplierPrice(
+  purchasePrice: string,
+  marginPercent: number,
+  vatRate: string,
+) {
+  const cost = Number(purchasePrice);
+  const vat = Number(vatRate);
+  if (!purchasePrice || !Number.isFinite(cost) || !Number.isFinite(vat)) return null;
+  const saleHt = roundPrice(cost * (1 + marginPercent / 100));
+  return {
+    ht: saleHt,
+    ttc: roundPrice(saleHt * (1 + vat / 100)),
+  };
+}
+
+async function ensureBrandId(
+  token: string,
+  shopId: string,
+  brands: Brand[],
+  brandName: string,
+  onBrandCreated: (brand: Brand) => void,
+): Promise<string | null> {
+  const normalized = brandName.trim();
+  if (!normalized) return null;
+  const existing = brands.find(
+    (brand) => brand.name.toLocaleLowerCase() === normalized.toLocaleLowerCase(),
+  );
+  if (existing) return existing.id;
+  const created = await api<Brand>(`/brands?shop_id=${encodeURIComponent(shopId)}`, token, {
+    method: "POST",
+    body: JSON.stringify({ name: normalized }),
+  });
+  onBrandCreated(created);
+  return created.id;
+}
+
+function ProductForm(props: {
+  token: string;
+  shopId: string;
+  units: Unit[];
+  brands: Brand[];
+  onBrandCreated: (brand: Brand) => void;
+  onSaved: () => Promise<void>;
+}) {
+  const [scenario, setScenario] = useState<ProductPricingScenario>("inherited");
+  const [purchasePrice, setPurchasePrice] = useState("");
+  const [marginText, setMarginText] = useState("35");
+  const [customMargin, setCustomMargin] = useState(false);
+  const [vatRate, setVatRate] = useState("19");
+  const marginPercent = customMargin ? Number(marginText) : defaultMargin(purchasePrice);
+  const suggested = suggestedSupplierPrice(purchasePrice, marginPercent, vatRate);
+
   return <FormShell submitLabel="Create product" onSubmit={async (event) => {
     const data = new FormData(event.currentTarget);
+    const purchase = purchasePrice.trim();
+    const saleOverride = String(data.get("sale_price") ?? "").trim();
+    if (scenario !== "inherited" && (!purchase || !Number.isFinite(Number(purchase)))) {
+      throw new Error("Enter a valid purchase price for this purchase type.");
+    }
+    if (scenario === "supplier" && (
+      !Number.isFinite(marginPercent) || marginPercent < 0 || marginPercent > 100 ||
+      !Number.isFinite(Number(vatRate)) || Number(vatRate) < 0 || Number(vatRate) > 100
+    )) {
+      throw new Error("Margin and TVA rate must be between 0 and 100.");
+    }
+    const salePrice = scenario === "supplier"
+      ? saleOverride || (suggested ? suggested.ht.toFixed(3) : "")
+      : saleOverride;
+    if (!salePrice) {
+      throw new Error("Enter a sale price, or use the suggested price for a supplier invoice.");
+    }
+    const brandId = await ensureBrandId(
+      props.token,
+      props.shopId,
+      props.brands,
+      String(data.get("brand_name") ?? ""),
+      props.onBrandCreated,
+    );
     await api(`/products?shop_id=${props.shopId}`, props.token, {
       method: "POST",
       body: JSON.stringify({
         internal_reference: data.get("reference"),
         designation: data.get("designation"),
+        description: data.get("description") || null,
+        brand_id: brandId,
         unit_id: data.get("unit_id"),
         minimum_stock: data.get("minimum_stock") || null,
+        purchase_price: scenario === "inherited" ? null : purchase,
+        sale_price: salePrice,
       }),
     });
     await props.onSaved();
   }}>
     <label>Internal reference<input name="reference" required maxLength={120} /></label>
     <label>Product designation<input name="designation" required maxLength={300} /></label>
+    <label>Brand / manufacturer
+      <input name="brand_name" list="product-brand-options" maxLength={160} placeholder="Choose or enter a brand" />
+      <datalist id="product-brand-options">{props.brands.map((brand) => <option value={brand.name} key={brand.id} />)}</datalist>
+    </label>
+    <label>Full product description<textarea name="description" rows={4} maxLength={5000} placeholder="Specifications, engine fitment, notes..." /></label>
     <label>Unit
       <select name="unit_id" required>{props.units.map((unit) => <option value={unit.id} key={unit.id}>{unit.name}</option>)}</select>
     </label>
     <label>Minimum stock <span className="optional-label">Optional</span><input name="minimum_stock" type="number" min="0" step="0.001" /></label>
+    <label>Purchase scenario
+      <select value={scenario} onChange={(event) => setScenario(event.target.value as ProductPricingScenario)}>
+        <option value="inherited">Inherited stock — purchase cost unknown</option>
+        <option value="private">Private / closing stock — no TVA</option>
+        <option value="supplier">Supplier invoice — purchase price HT</option>
+      </select>
+    </label>
+    {scenario !== "inherited" && (
+      <label>{scenario === "supplier" ? "Purchase price HT" : "Purchase price (no TVA)"}
+        <input type="number" min="0" step="0.001" value={purchasePrice} onChange={(event) => setPurchasePrice(event.target.value)} />
+      </label>
+    )}
+    {scenario === "supplier" && (
+      <>
+        <label>Margin on purchase price (%)
+          <input type="number" min="0" max="100" step="0.01" value={customMargin ? marginText : defaultMargin(purchasePrice)} onChange={(event) => {
+            setMarginText(event.target.value);
+            setCustomMargin(true);
+          }} />
+          <small>Defaults to 35% below 100 TND, otherwise 30%.</small>
+        </label>
+        <label>TVA rate for price estimate (%)
+          <input type="number" min="0" max="100" step="0.01" value={vatRate} onChange={(event) => setVatRate(event.target.value)} />
+        </label>
+        {suggested && <p className="muted price-suggestion">Suggested sale price: {priceFormat.format(suggested.ht)} HT / {priceFormat.format(suggested.ttc)} TTC. The saved catalogue sale price is HT.</p>}
+      </>
+    )}
+    <label>{scenario === "supplier" ? "Sale price HT override" : "Sale price"}
+      <input name="sale_price" type="number" min="0" step="0.001" required={scenario !== "supplier"} placeholder={scenario === "supplier" && suggested ? suggested.ht.toFixed(3) : ""} />
+      {scenario === "supplier" && <small>Leave blank to use the calculated HT price; you can override it.</small>}
+    </label>
+    <p className="muted">After saving, use “Place stock” to record the quantity and shelf/bin location.</p>
+  </FormShell>;
+}
+
+function ProductPriceForm(props: {
+  token: string;
+  shopId: string;
+  product: Product;
+  brands: Brand[];
+  onBrandCreated: (brand: Brand) => void;
+  onSaved: () => Promise<void>;
+}) {
+  const [scenario, setScenario] = useState<ProductPricingScenario>("manual");
+  const [purchasePrice, setPurchasePrice] = useState(props.product.purchase_price ?? "");
+  const [salePrice, setSalePrice] = useState(props.product.sale_price ?? "");
+  const [marginText, setMarginText] = useState("35");
+  const [customMargin, setCustomMargin] = useState(false);
+  const [vatRate, setVatRate] = useState("19");
+  const marginPercent = customMargin ? Number(marginText) : defaultMargin(purchasePrice);
+  const suggested = suggestedSupplierPrice(purchasePrice, marginPercent, vatRate);
+
+  return <FormShell submitLabel="Save prices" onSubmit={async (event) => {
+    const data = new FormData(event.currentTarget);
+    const updates: Record<string, string | null> = {
+      description: String(data.get("description") ?? "").trim() || null,
+    };
+    if (scenario !== "private") {
+      updates.purchase_price = scenario === "inherited" ? null : purchasePrice || null;
+    } else {
+      if (!purchasePrice || !Number.isFinite(Number(purchasePrice))) {
+        throw new Error("Enter a valid purchase price for this no-TVA purchase.");
+      }
+      updates.purchase_price = purchasePrice;
+    }
+    if (scenario === "manual" || scenario === "inherited") {
+      updates.sale_price = salePrice || null;
+    } else if (scenario === "supplier") {
+      if (!purchasePrice || !Number.isFinite(marginPercent) || marginPercent < 0 ||
+          marginPercent > 100 || !Number.isFinite(Number(vatRate)) ||
+          Number(vatRate) < 0 || Number(vatRate) > 100) {
+        throw new Error("Enter valid purchase, margin, and TVA values.");
+      }
+      updates.purchase_price = purchasePrice;
+      updates.sale_price = salePrice || (suggested ? suggested.ht.toFixed(3) : null);
+    }
+    const brandId = await ensureBrandId(
+      props.token,
+      props.shopId,
+      props.brands,
+      String(data.get("brand_name") ?? ""),
+      props.onBrandCreated,
+    );
+    updates.brand_id = brandId;
+    await api(
+      `/products/${props.product.id}?shop_id=${encodeURIComponent(props.shopId)}`,
+      props.token,
+      {
+        method: "PATCH",
+        body: JSON.stringify({
+          ...updates,
+          description: String(data.get("description") ?? "").trim() || null,
+        }),
+      },
+    );
+    await props.onSaved();
+  }}>
+    <label>Brand / manufacturer
+      <input name="brand_name" list={`brand-options-${props.product.id}`} defaultValue={props.product.brand_name ?? ""} maxLength={160} />
+      <datalist id={`brand-options-${props.product.id}`}>{props.brands.map((brand) => <option value={brand.name} key={brand.id} />)}</datalist>
+    </label>
+    <label>Full product description<textarea name="description" rows={4} maxLength={5000} defaultValue={props.product.description ?? ""} /></label>
+    <label>Price update type
+      <select value={scenario} onChange={(event) => {
+        const nextScenario = event.target.value as ProductPricingScenario;
+        setScenario(nextScenario);
+        setSalePrice(nextScenario === "supplier" ? "" : props.product.sale_price ?? "");
+      }}>
+        <option value="manual">Manual / inherited stock</option>
+        <option value="private">Private / closing stock — update cost, keep sale price</option>
+        <option value="supplier">Supplier invoice HT — calculate sale price</option>
+      </select>
+    </label>
+    {scenario !== "inherited" && (
+      <label>{scenario === "supplier" ? "Purchase price HT" : "Purchase price"}
+        <input type="number" min="0" step="0.001" value={purchasePrice} onChange={(event) => setPurchasePrice(event.target.value)} />
+      </label>
+    )}
+    {scenario === "inherited" && <p className="muted">Purchase cost will be marked unknown. Sales can proceed without a remise, but profit cannot be verified.</p>}
+    {scenario === "private" && <p className="muted">The current selling price is preserved for this no-TVA purchase.</p>}
+    {scenario === "supplier" && (
+      <>
+        <label>Margin on purchase price (%)
+          <input type="number" min="0" max="100" step="0.01" value={customMargin ? marginText : defaultMargin(purchasePrice)} onChange={(event) => {
+            setMarginText(event.target.value);
+            setCustomMargin(true);
+          }} />
+          <small>Defaults to 35% below 100 TND, otherwise 30%.</small>
+        </label>
+        <label>TVA rate for price estimate (%)
+          <input type="number" min="0" max="100" step="0.01" value={vatRate} onChange={(event) => setVatRate(event.target.value)} />
+        </label>
+        {suggested && <p className="muted price-suggestion">Suggested sale price: {priceFormat.format(suggested.ht)} HT / {priceFormat.format(suggested.ttc)} TTC.</p>}
+        <label>Sale price HT override
+          <input type="number" min="0" step="0.001" value={salePrice} onChange={(event) => setSalePrice(event.target.value)} placeholder={suggested?.ht.toFixed(3) ?? ""} />
+          <small>Leave blank to use the calculated HT price.</small>
+        </label>
+      </>
+    )}
+    {scenario === "manual" && (
+      <>
+        <label>Purchase price<input name="purchase_price" type="number" min="0" step="0.001" value={purchasePrice} onChange={(event) => setPurchasePrice(event.target.value)} /></label>
+        <label>Sale price<input name="sale_price" type="number" min="0" step="0.001" value={salePrice} onChange={(event) => setSalePrice(event.target.value)} /></label>
+      </>
+    )}
+    {scenario === "inherited" && (
+      <label>Sale price<input name="sale_price" type="number" min="0" step="0.001" value={salePrice} onChange={(event) => setSalePrice(event.target.value)} /></label>
+    )}
+    <p className="muted">Use the same HT/TTC basis for purchase and sale prices. Use “Place stock” to set the product’s shelf/bin quantities.</p>
   </FormShell>;
 }
 
@@ -639,7 +977,14 @@ function AccountForm(props: { token: string; shopId: string; onSaved: () => void
   </FormShell>;
 }
 
-function MovementForm(props: { token: string; shopId: string; products: Product[]; locations: Location[]; onSaved: () => Promise<void> }) {
+function MovementForm(props: {
+  token: string;
+  shopId: string;
+  products: Product[];
+  locations: Location[];
+  initialProductId?: string;
+  onSaved: () => Promise<void>;
+}) {
   const [kind, setKind] = useState("receipt");
   const needsSource = kind === "issue" || kind === "transfer" || kind === "adjustment_out";
   const needsDestination = kind === "receipt" || kind === "initial_stock" || kind === "transfer" || kind === "adjustment_in";
@@ -673,7 +1018,7 @@ function MovementForm(props: { token: string; shopId: string; products: Product[
         <option value="adjustment_out">Negative adjustment</option>
       </select>
     </label>
-    <label>Product<select name="product_id" required>{props.products.map((product) => <option value={product.id} key={product.id}>{product.internal_reference} — {product.designation}</option>)}</select></label>
+    <label>Product<select name="product_id" required defaultValue={props.initialProductId}>{props.products.map((product) => <option value={product.id} key={product.id}>{product.internal_reference} — {product.designation}</option>)}</select></label>
     <label>Quantity<input name="quantity" type="number" required min="0.001" step="0.001" /></label>
     {needsSource && <label>From location<select name="source_location_id" required>{props.locations.map((location) => <option key={location.id} value={location.id}>{location.location_code} — {location.name}</option>)}</select></label>}
     {needsDestination && <label>To location<select name="destination_location_id" required>{props.locations.map((location) => <option key={location.id} value={location.id}>{location.location_code} — {location.name}</option>)}</select></label>}

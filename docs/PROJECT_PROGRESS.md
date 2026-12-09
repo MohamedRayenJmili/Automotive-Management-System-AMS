@@ -1,7 +1,8 @@
 # AMS project progress
 
 **Snapshot date:** 2026-12-09
-**Current state:** Phase 4 backend workflows are implemented and verified.
+**Current state:** Phase 4 backend workflows are implemented; sales and quotes
+now have an initial browser workflow.
 **Important:** This is a local prototype, not a production-ready business system.
 
 This file is a handoff and planning snapshot. The canonical phase order and exit
@@ -12,11 +13,11 @@ checks remain in [roadmap.md](./roadmap.md).
 | Area | Status | Notes |
 |---|---|---|
 | Project architecture and database proposal | Complete; owner review remains | Modular monolith, FastAPI, PostgreSQL, React/Vite; see [DATABASE_DESIGN.md](./DATABASE_DESIGN.md). |
-| PostgreSQL foundation | Implemented; additional release hardening remains | Local PostgreSQL is running and migrated through `0004_product_price_constraints`. |
+| PostgreSQL foundation | Implemented; additional release hardening remains | Local PostgreSQL is migrated through `0006_tax_and_settlement`. |
 | Existing SQLite/legacy-app migration | Pending owner inputs | No source database has been migrated. Stock and historical business-record decisions remain open. |
 | Inventory prototype | Implemented | Product management, storage locations, stock ledger, balances, and movement history. |
-| Phase 4 shop-workflow APIs | Implemented and tested | Catalog, parties, documents, payments, stocktakes, imports, reports, audit, and optional PDF output. |
-| Workflow frontend | Not started | Existing web UI remains inventory-focused; Phase 4 workflows are accessible through `/api/docs`. |
+| Phase 4 shop-workflow APIs | Implemented and tested | Catalog, parties, sales, quotes, purchases, payments, stocktakes, imports, reports, audit, and optional PDF output. |
+| Workflow frontend | Partially implemented | Inventory screens plus a sales/quotes workspace; other Phase 4 workflows still need dedicated screens. |
 | Compliance, packaging, releases | Not started | Tax/legal review, Windows desktop packaging, CI/release automation, and upgrade tests remain. |
 
 ## Work completed
@@ -47,8 +48,28 @@ checks remain in [roadmap.md](./roadmap.md).
 ### Parties, sales, purchases, and payments
 
 - Added customer/supplier/both records with create, list, and update operations.
-- Added draft, edit, validate, and cancel flows for sale and purchase documents.
+- Added draft, edit, validate, and cancel flows for sale, quote, and purchase documents.
 - A purchase requires a supplier; a sale can be a walk-in transaction.
+- Quotes use sale prices and sequential `DEV` numbers, but validation does not
+  reserve or change inventory and quote documents cannot receive payments.
+- Added a browser workspace for sales and quotes: searchable products, customer
+  details, per-document tax mode and operator-selected remise, settlement
+  selection, draft recovery, validation, PDF download, and recent document
+  reprints. Product forms include full descriptions and brand selection,
+  inherited/unknown-cost, no-TVA private-purchase, and supplier-invoice pricing
+  paths. The standard supplier path suggests 35% markup below 100 TND or 30%
+  otherwise, plus a configurable TVA preview; staff can override suggested
+  prices. Product rows show their stock locations and offer a direct stock
+  placement action.
+- Assujetti documents accept explicit per-line TVA rates and display HT/TVA;
+  non-assujetti documents reject TVA rates and display TTC only. Payment method
+  is independent of the operator-selected remise; selected methods are recorded
+  as full payment, while unpaid sales have no automatic payment. Every sale and
+  quote must retain at least 10% markup over the stored purchase price on each
+  line. With unknown purchase cost, no-remise sales are allowed but discounts
+  are blocked and the UI warns that profit cannot be verified. Quotes do not
+  affect stock or payments. These rules still need accountant confirmation
+  before business use.
 - Document lines snapshot product references and descriptions. Totals use
   decimal arithmetic and three-decimal currency rounding.
 - Validation creates shop/type/year sequential numbers and ledger-backed stock
@@ -65,8 +86,8 @@ checks remain in [roadmap.md](./roadmap.md).
   auditable adjustment postings.
 - Added currency-filtered monthly management summaries and shop-scoped audit
   log queries.
-- The monthly summary is not an official tax declaration. No legal tax,
-  stamp-duty, or invoice defaults are assumed.
+- The monthly summary is not an official tax declaration. No TVA rate or
+  stamp-duty amount is assumed.
 
 ### Imports and PDF output
 
@@ -76,33 +97,38 @@ checks remain in [roadmap.md](./roadmap.md).
   columns include unit, brand, category, minimum stock, prices, and notes.
 - Added lazy, optional WeasyPrint document rendering. The API reports a clear
   service error when the optional renderer/runtime is unavailable.
+- Added a French A4 invoice/quote layout based on the provided paper example.
+  Successful invoice PDF exports are recorded; subsequent invoice exports
+  receive a full-page `DUPLICATA` watermark.
 - Product catalog prices are manually maintained. Purchase documents preserve
   their own line prices but do not silently overwrite the catalog price.
 
 ### Database, tests, and documentation
 
-- Applied PostgreSQL migrations through
-  `0004_product_price_constraints` on the local PostgreSQL database.
+- Applied migration `0006_tax_and_settlement` locally; previous migrations
+  support quote document numbering and permissions.
 - Added a permission correction migration: administrators receive all Phase 4
   permissions; staff do not receive audit-log access.
 - Added API tests for catalog uniqueness and identifiers, pricing, document
   rounding/numbering, stock effects and reversals, payments, party types,
   stocktakes, imports, PDF handling, reporting, and staff authorization.
 - Final verification at this snapshot:
-  - **24 tests passed**, including read-only checks against local PostgreSQL.
-  - Ruff lint passed.
+  - **28 tests passed, 1 skipped**, including read-only checks against local
+    PostgreSQL.
+  - Ruff lint passed for the application, tests, and new migration.
   - Python compilation passed.
   - Alembic offline SQL generation passed; local database revision is
-    `0004_product_price_constraints`.
+    `0006_tax_and_settlement`.
   - Frontend TypeScript/Vite production build passed.
 - Updated [README.md](../README.md), [development.md](./development.md), and
   [roadmap.md](./roadmap.md).
 
 ## Known limitations and decisions still needed
 
-1. **The main web screens do not yet expose Phase 4 workflows.** Sales,
-   purchases, parties, payments, imports, stocktakes, and reports are API-only.
-   The existing UI still covers the inventory prototype.
+1. **Most Phase 4 workflows do not yet have dedicated screens.** Sales and
+   quotes now have a browser workflow; purchases, party management, payments,
+   imports, stocktakes, and reports remain API-only. Keep the existing
+   inventory screens working as the remaining workflow pages are added.
 2. **The legacy SQLite application/data have not been imported.** The old app
    and a verified copy/export of its database have not yet been supplied for
    inspection. Stock-location reconciliation and preservation of historical
@@ -116,9 +142,15 @@ checks remain in [roadmap.md](./roadmap.md).
    uses on-hand quantity multiplied by the manually maintained product purchase
    price. FIFO, weighted-average costing, and shop-specific cost layers are not
    implemented.
-5. **Tax and invoice compliance is not certified.** Tax rates, discounts, stamp
-   amounts, numbering, and wording need validation with the shop's accountant
-   before business use.
+5. **Tax and invoice compliance is not certified.** The interface does not
+   assume a TVA rate; rates are entered per line for assujetti documents. The
+   operator-selected remise and 10% minimum markup are implemented against the
+   stored product purchase price, which must stay current and use the same HT or
+   TTC basis as the document. For inherited stock with unknown cost, discounts
+   are blocked but no-remise sales are permitted with a warning because profit
+   cannot be verified. Tax treatment, discounts, stamp amounts, document
+   wording, numbering, and report totals need validation with the shop's
+   accountant before business use.
 6. **PDF rendering depends on an optional package and platform runtime.** The
    missing-renderer path and API response were tested; install and verify the
    optional renderer on the target Windows machine before relying on real PDFs.
@@ -133,9 +165,8 @@ checks remain in [roadmap.md](./roadmap.md).
 
 ## Recommended next work
 
-The earlier instruction was to follow the approved roadmap before revisiting
-the proposed faster sales/panier UX. Keep that scope boundary: implement the
-roadmap frontend first, then evaluate the UX redesign as a deliberate follow-up.
+Continue through the approved roadmap, preserving the existing inventory
+screens and the newly authorized sales/quotes workflow.
 
 ### Owner inputs that unblock later work
 
@@ -152,23 +183,20 @@ roadmap frontend first, then evaluate the UX redesign as a deliberate follow-up.
 - Identify authorized sources for vehicle/part compatibility data, including
   licensing terms. The listed IVECO, PSA, Volkswagen Group, Isuzu, and
   Mitsubishi coverage is a target, not a populated or verified catalog.
-- Review the Phase 5 page list and languages before implementation; the
-  previously proposed sales UX redesign remains deferred until the roadmap
-  frontend is in place.
+- Confirm French/Arabic screen wording and RTL expectations before the
+  localization phase.
 
 ### Next milestone: Phase 5 frontend
 
-1. Review the current UI and choose a small, consistent API-client/data-fetching
-   foundation. Avoid adding every roadmap dependency at once unless the pages
-   need them.
-2. Add the Phase 4 pages and navigation: dashboard/stats, products, parties,
-   documents, stock, imports, and settings.
-3. Connect the existing inventory screens to the same API client and provide
-   clear loading, empty, validation, and server-error states.
-4. Add UI-level tests for a clerk completing a sale/purchase and an administrator
-   managing accounts; exercise the full flow through the UI rather than direct
+1. Add dedicated web screens for parties, purchases/payments, stocktakes,
+   imports, reports, and settings; preserve the inventory and sales/quotes
+   workflows.
+2. Provide consistent loading, empty, validation, and server-error states
+   across those workflows.
+3. Add UI-level tests for sales and purchases and administrator account
+   management; exercise the full flow through the UI rather than direct
    database edits.
-5. Complete French/Arabic translation and right-to-left layout work in the
+4. Complete French/Arabic translation and right-to-left layout work in the
    planned localization phase.
 
 ### Parallel preparation: Phase 3 legacy data
@@ -192,7 +220,7 @@ old-app access, catalog licensing, and clean-machine setup can add waiting time.
 | Priority / milestone | Remaining work | Estimate | Depends on / exit evidence |
 |---|---|---:|---|
 | **A. Safe continuation and foundation hardening** | Review/commit decision, disposable-database migration rehearsal, backup/restore procedure and test, CI workflow, clean setup verification, close model/migration gaps. | **8–14 h** (about 2–4 focused days) | Use a disposable DB and a verified backup. Exit when a clean setup and restore are repeatable and automated checks run on pushes. |
-| **B. Phase 5: usable web workflows** | API client and shared form/error patterns; products, parties, documents, inventory/stocktakes, import, settings, dashboard/stats; UI integration tests and accessibility pass. | **45–70 h** (about 2–4 working weeks) | Backend Phase 4 APIs are ready. Dashboard needs a stats endpoint. Keep the existing inventory UI working. |
+| **B. Phase 5: usable web workflows** | Complete parties, purchases/payments, stocktakes, imports, settings, dashboard/stats, shared loading/error states, UI integration tests, and accessibility pass; preserve inventory and sales/quotes workflows. | **35–60 h** (about 1.5–3 working weeks) | Backend Phase 4 APIs are ready. Dashboard needs a stats endpoint. Keep the existing inventory and sales/quotes workflows working. |
 | **C. Phase 3: legacy import** | Inspect approved export/schema, field mapping, dry-run importer, conflict reporting, stock/ledger reconciliation, repeatability, and backup restoration verification. | **20–40 h** (about 1–2 working weeks), plus owner review | **Blocked** until old-app data/export and reconciliation choices are provided. Add 1–3+ days of business review as a separate calendar dependency. |
 | **D. Phase 6: reports and compliance** | XLSX declarations export, dashboard KPIs, audit UI, error reporting, French/Arabic translation and RTL review, independently reconcile figures, accountant review. | **30–50 h** (about 1–3 working weeks), plus accountant time | Depends on Phase 5 UI and approved tax/numbering rules. Accountant approval is external and not included in engineering hours. |
 | **E. Phase 7: Windows desktop packaging** | Tauri shell, Python sidecar, persistent data paths, loopback-only service, installer, clean-VM install/upgrade/uninstall tests. | **40–70 h** (about 2–4 working weeks) | Requires Rust/MSVC setup and a clean Windows test machine. Include a verified data-preserving upgrade. |
@@ -200,9 +228,10 @@ old-app access, catalog licensing, and clean-machine setup can add waiting time.
 
 ### Overall planning ranges
 
-- **Next usable browser prototype:** Foundation hardening + Phase 5 is roughly
-  **53–84 engineering hours**, or around **2–5 working weeks** at 20–30 focused
-  hours/week. This excludes Phase 3 data import and accountant approval.
+- **Next usable browser prototype:** Foundation hardening + remaining Phase 5
+  work is roughly **43–74 engineering hours**, or around **2–4 working weeks**
+  at 20–30 focused hours/week. This excludes Phase 3 data import and accountant
+  approval.
 - **Prototype with reviewed legacy data and compliance-oriented reports:**
   add Phase 3 and Phase 6, for approximately **103–174 hours total** from this
   snapshot, plus owner/accountant review and data-access delays.

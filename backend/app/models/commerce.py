@@ -48,7 +48,19 @@ class BusinessDocument(Base):
         UniqueConstraint("organization_id", "shop_id", "id", name="uq_documents_shop_id"),
         UniqueConstraint("shop_id", "document_number", name="uq_documents_shop_number"),
         CheckConstraint("status IN ('draft', 'validated', 'cancelled')", name="document_status"),
-        CheckConstraint("document_type IN ('sale', 'purchase')", name="document_type"),
+        CheckConstraint("document_type IN ('sale', 'purchase', 'quote')", name="document_type"),
+        CheckConstraint(
+            "tax_mode IN ('assujetti', 'non_assujetti')", name="document_tax_mode"
+        ),
+        CheckConstraint(
+            "settlement_method IS NULL OR settlement_method IN "
+            "('cash', 'card', 'bank_transfer', 'cheque', 'other')",
+            name="document_settlement_method",
+        ),
+        CheckConstraint(
+            "settlement_method IS NULL OR document_type = 'sale'",
+            name="document_sale_settlement_only",
+        ),
         CheckConstraint(
             "(status = 'draft' AND document_number IS NULL AND validated_at IS NULL) OR "
             "(status <> 'draft' AND document_number IS NOT NULL AND validated_at IS NOT NULL)",
@@ -115,6 +127,8 @@ class BusinessDocument(Base):
     third_party_id: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True))
     currency: Mapped[str] = mapped_column(String, nullable=False, default="TND")
     tax_regime: Mapped[str | None] = mapped_column(String)
+    tax_mode: Mapped[str] = mapped_column(String, nullable=False, default="assujetti")
+    settlement_method: Mapped[str | None] = mapped_column(String)
     reference_number: Mapped[str | None] = mapped_column(String)
     document_date: Mapped[datetime] = mapped_column(nullable=False)
     subtotal: Mapped[Decimal] = mapped_column(Numeric(18, 3), nullable=False, default=0)
@@ -215,7 +229,9 @@ class BusinessDocumentLine(Base):
 class DocumentSequence(Base):
     __tablename__ = "document_sequences"
     __table_args__ = (
-        CheckConstraint("document_type IN ('sale', 'purchase')", name="document_sequence_type"),
+        CheckConstraint(
+            "document_type IN ('sale', 'purchase', 'quote')", name="document_sequence_type"
+        ),
         CheckConstraint("calendar_year BETWEEN 2000 AND 2200", name="document_sequence_year"),
         CheckConstraint("next_number > 0", name="document_sequence_next_number"),
         ForeignKeyConstraint(

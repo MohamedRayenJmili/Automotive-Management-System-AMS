@@ -361,7 +361,9 @@ class DocumentLineCreate(BaseModel):
 
 class BusinessDocumentCreate(BaseModel):
     shop_id: UUID
-    document_type: Literal["sale", "purchase"]
+    document_type: Literal["sale", "purchase", "quote"]
+    tax_mode: Literal["assujetti", "non_assujetti"] = "assujetti"
+    settlement_method: Literal["cash", "card", "bank_transfer", "cheque", "other"] | None = None
     third_party_id: UUID | None = None
     currency: str = Field(default="TND", min_length=3, max_length=3)
     tax_regime: str | None = Field(default=None, max_length=80)
@@ -413,6 +415,8 @@ class BusinessDocumentRead(BaseModel):
     third_party_id: UUID | None
     currency: str
     tax_regime: str | None
+    tax_mode: str
+    settlement_method: str | None
     reference_number: str | None
     document_date: datetime
     subtotal: Decimal

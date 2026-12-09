@@ -496,7 +496,7 @@ def _create_document(
     line = {
         "product_id": product_id,
         "quantity": quantity,
-        "source_location_id": location_id if document_type == "sale" else None,
+        "source_location_id": location_id if document_type in ("sale", "quote") else None,
         "destination_location_id": location_id if document_type == "purchase" else None,
     }
     if unit_price is not None:
@@ -519,6 +519,7 @@ def test_sale_document_rounding_payments_cancellation_and_monthly_summary(invent
         client,
         shop_id,
         unit_id,
+        purchase_price="5",
         sale_price="10.001",
         minimum_stock="2",
     )
@@ -578,7 +579,7 @@ def test_sale_document_rounding_payments_cancellation_and_monthly_summary(invent
     assert payment.status_code == 201, payment.text
     overpayment = client.post(
         f"/api/documents/{document['id']}/payments?shop_id={shop_id}",
-        json={"amount": "12.657", "payment_method": "cash"},
+        json={"amount": "15.037", "payment_method": "cash"},
     )
     assert overpayment.status_code == 422
 
@@ -620,6 +621,261 @@ def test_sale_document_rounding_payments_cancellation_and_monthly_summary(invent
     audit = client.get(f"/api/audit-logs?shop_id={shop_id}&limit=100")
     assert audit.status_code == 200, audit.text
     assert any(item["action"] == "commerce.document.cancelled" for item in audit.json())
+
+
+def test_sale_discount_is_operator_selected_and_respects_minimum_profit(inventory_client):
+    client, shop_id, unit_id = inventory_client
+    location = _create_location(client, shop_id)
+    product = _create_product(
+        client, shop_id, unit_id, purchase_price="8", sale_price="10"
+    )
+    receipt = client.post(
+        "/api/inventory/transactions",
+        json={
+            "shop_id": str(shop_id),
+            "transaction_type": "initial_stock",
+            "product_id": product["id"],
+            "quantity": "5",
+            "destination_location_id": location["id"],
+        },
+    )
+    assert receipt.status_code == 201, receipt.text
+
+    cash_sale = _create_document(
+        client,
+        shop_id,
+        product["id"],
+        location["id"],
+        settlement_method="cash",
+        discount_percent="5",
+        lines=[
+            {
+                "product_id": product["id"],
+                "quantity": "2",
+                "unit_price": "10",
+                "tax_rate": "19",
+                "source_location_id": location["id"],
+            }
+        ],
+    )
+    cash_validated = client.post(
+        f"/api/documents/{cash_sale['id']}/validate?shop_id={shop_id}"
+    )
+    assert cash_validated.status_code == 200, cash_validated.text
+    cash_document = cash_validated.json()
+    assert cash_document["discount_percent"] == "5.0000"
+    assert cash_document["discount_amount"] == "1.000"
+    assert cash_document["tax_amount"] == "3.610"
+    assert cash_document["total_amount"] == "22.610"
+    assert cash_document["payment_status"] == "paid"
+    cash_payments = client.get(
+        f"/api/documents/{cash_sale['id']}/payments?shop_id={shop_id}"
+    )
+    assert cash_payments.status_code == 200
+    assert cash_payments.json()[0]["payment_method"] == "cash"
+    assert cash_payments.json()[0]["amount"] == "22.610"
+
+    card_sale = _create_document(
+        client,
+        shop_id,
+        product["id"],
+        location["id"],
+        settlement_method="card",
+        discount_percent="5",
+        lines=[
+            {
+                "product_id": product["id"],
+                "quantity": "1",
+                "unit_price": "10",
+                "tax_rate": "19",
+                "source_location_id": location["id"],
+            }
+        ],
+    )
+    card_validated = client.post(
+        f"/api/documents/{card_sale['id']}/validate?shop_id={shop_id}"
+    )
+    assert card_validated.status_code == 200, card_validated.text
+    assert card_validated.json()["discount_amount"] == "0.500"
+    assert card_validated.json()["tax_amount"] == "1.805"
+    assert card_validated.json()["total_amount"] == "11.305"
+    assert card_validated.json()["payment_status"] == "paid"
+
+    unsafe_sale = _create_document(
+        client,
+        shop_id,
+        product["id"],
+        location["id"],
+        discount_percent="15",
+        lines=[
+            {
+                "product_id": product["id"],
+                "quantity": "1",
+                "unit_price": "10",
+                "source_location_id": location["id"],
+            }
+        ],
+    )
+    rejected = client.post(
+        f"/api/documents/{unsafe_sale['id']}/validate?shop_id={shop_id}"
+    )
+    assert rejected.status_code == 422
+    assert "10% minimum profit" in rejected.json()["detail"]
+
+
+def test_unknown_cost_allows_no_remise_and_quote_discount_respects_profit_floor(inventory_client):
+    client, shop_id, unit_id = inventory_client
+    location = _create_location(client, shop_id)
+    product = _create_product(client, shop_id, unit_id, sale_price="20")
+    receipt = client.post(
+        "/api/inventory/transactions",
+        json={
+            "shop_id": str(shop_id),
+            "transaction_type": "initial_stock",
+            "product_id": product["id"],
+            "quantity": "3",
+            "destination_location_id": location["id"],
+        },
+    )
+    assert receipt.status_code == 201, receipt.text
+
+    discounted_sale = _create_document(
+        client,
+        shop_id,
+        product["id"],
+        location["id"],
+        discount_percent="1",
+    )
+    blocked_discount = client.post(
+        f"/api/documents/{discounted_sale['id']}/validate?shop_id={shop_id}"
+    )
+    assert blocked_discount.status_code == 422
+    assert "no recorded purchase price" in blocked_discount.json()["detail"]
+
+    no_remise_sale = _create_document(
+        client,
+        shop_id,
+        product["id"],
+        location["id"],
+        discount_percent="0",
+    )
+    sold = client.post(
+        f"/api/documents/{no_remise_sale['id']}/validate?shop_id={shop_id}"
+    )
+    assert sold.status_code == 200, sold.text
+
+    updated_product = client.patch(
+        f"/api/products/{product['id']}?shop_id={shop_id}",
+        json={"purchase_price": "18"},
+    )
+    assert updated_product.status_code == 200, updated_product.text
+    sale = _create_document(
+        client,
+        shop_id,
+        product["id"],
+        location["id"],
+        unit_price="19.8",
+    )
+    at_minimum = client.post(
+        f"/api/documents/{sale['id']}/validate?shop_id={shop_id}"
+    )
+    assert at_minimum.status_code == 200, at_minimum.text
+
+    quote = _create_document(
+        client,
+        shop_id,
+        product["id"],
+        location["id"],
+        document_type="quote",
+        discount_percent="1.01",
+    )
+    below_floor = client.post(
+        f"/api/documents/{quote['id']}/validate?shop_id={shop_id}"
+    )
+    assert below_floor.status_code == 422
+    assert "10% minimum profit" in below_floor.json()["detail"]
+
+
+def test_non_assujetti_sales_are_ttc_only_and_reject_vat_rates(inventory_client, monkeypatch):
+    client, shop_id, unit_id = inventory_client
+    location = _create_location(client, shop_id)
+    product = _create_product(
+        client, shop_id, unit_id, purchase_price="10", sale_price="20"
+    )
+    receipt = client.post(
+        "/api/inventory/transactions",
+        json={
+            "shop_id": str(shop_id),
+            "transaction_type": "initial_stock",
+            "product_id": product["id"],
+            "quantity": "2",
+            "destination_location_id": location["id"],
+        },
+    )
+    assert receipt.status_code == 201, receipt.text
+
+    invalid = client.post(
+        "/api/documents",
+        json={
+            "shop_id": str(shop_id),
+            "document_type": "sale",
+            "tax_mode": "non_assujetti",
+            "lines": [
+                {
+                    "product_id": product["id"],
+                    "quantity": "1",
+                    "unit_price": "20",
+                    "tax_rate": "19",
+                    "source_location_id": location["id"],
+                }
+            ],
+        },
+    )
+    assert invalid.status_code == 422
+
+    sale = _create_document(
+        client,
+        shop_id,
+        product["id"],
+        location["id"],
+        tax_mode="non_assujetti",
+        settlement_method="cash",
+        discount_percent="5",
+        lines=[
+            {
+                "product_id": product["id"],
+                "quantity": "1",
+                "unit_price": "20",
+                "tax_rate": "0",
+                "source_location_id": location["id"],
+            }
+        ],
+    )
+    validated = client.post(f"/api/documents/{sale['id']}/validate?shop_id={shop_id}")
+    assert validated.status_code == 200, validated.text
+    assert validated.json()["tax_mode"] == "non_assujetti"
+    assert validated.json()["discount_amount"] == "1.000"
+    assert validated.json()["tax_amount"] == "0.000"
+    assert validated.json()["total_amount"] == "19.000"
+
+    rendered_html = []
+
+    class TestRenderer:
+        def __init__(self, string, base_url):
+            rendered_html.append(string)
+
+        def write_pdf(self):
+            return b"%PDF-test"
+
+    monkeypatch.setitem(
+        sys.modules, "weasyprint", type("RendererModule", (), {"HTML": TestRenderer})
+    )
+    pdf_response = client.get(f"/api/documents/{sale['id']}/pdf?shop_id={shop_id}")
+    assert pdf_response.status_code == 200, pdf_response.text
+    assert "PU TTC" in rendered_html[0]
+    assert "Total TTC" in rendered_html[0]
+    assert "TVA" not in rendered_html[0]
+    assert "H.T." not in rendered_html[0]
 
 
 def test_purchase_document_receives_stock_and_allocates_number(inventory_client):
@@ -684,7 +940,9 @@ def test_purchase_document_receives_stock_and_allocates_number(inventory_client)
 def test_draft_document_edit_and_insufficient_stock_rollback(inventory_client):
     client, shop_id, unit_id = inventory_client
     location = _create_location(client, shop_id)
-    product = _create_product(client, shop_id, unit_id, sale_price="2")
+    product = _create_product(
+        client, shop_id, unit_id, purchase_price="1", sale_price="2"
+    )
     draft = _create_document(
         client,
         shop_id,
@@ -885,7 +1143,7 @@ def test_pdf_reports_missing_optional_renderer(inventory_client, monkeypatch):
 
     class TestRenderer:
         def __init__(self, string, base_url):
-            assert "<h1>Purchase document</h1>" in string
+            assert "<h1>BON D'ACHAT" in string
             assert base_url is None
 
         def write_pdf(self):
@@ -898,3 +1156,96 @@ def test_pdf_reports_missing_optional_renderer(inventory_client, monkeypatch):
     assert rendered.status_code == 200
     assert rendered.headers["content-type"] == "application/pdf"
     assert rendered.content.startswith(b"%PDF")
+
+
+def test_quote_validation_preserves_stock_and_prints_as_devis(inventory_client, monkeypatch):
+    client, shop_id, unit_id = inventory_client
+    location = _create_location(client, shop_id)
+    product = _create_product(
+        client, shop_id, unit_id, purchase_price="10", sale_price="20"
+    )
+    receipt = client.post(
+        "/api/inventory/transactions",
+        json={
+            "shop_id": str(shop_id),
+            "transaction_type": "initial_stock",
+            "product_id": product["id"],
+            "quantity": "5",
+            "destination_location_id": location["id"],
+        },
+    )
+    assert receipt.status_code == 201, receipt.text
+
+    before = client.get(f"/api/inventory/balances?shop_id={shop_id}").json()
+    quote = _create_document(
+        client,
+        shop_id,
+        product["id"],
+        location["id"],
+        document_type="quote",
+        quantity="2",
+    )
+    validated = client.post(f"/api/documents/{quote['id']}/validate?shop_id={shop_id}")
+    assert validated.status_code == 200, validated.text
+    assert validated.json()["document_number"].startswith("DEV-")
+    assert client.get(f"/api/inventory/balances?shop_id={shop_id}").json() == before
+
+    printed_html = []
+
+    class TestRenderer:
+        def __init__(self, string, base_url):
+            printed_html.append(string)
+
+        def write_pdf(self):
+            return b"%PDF-test"
+
+    monkeypatch.setitem(
+        sys.modules, "weasyprint", type("RendererModule", (), {"HTML": TestRenderer})
+    )
+    response = client.get(f"/api/documents/{quote['id']}/pdf?shop_id={shop_id}")
+    assert response.status_code == 200, response.text
+    assert "<h1>DEVIS DEV-" in printed_html[0]
+    assert "DUPLICATA" not in printed_html[0]
+
+
+def test_reprinting_invoice_adds_full_page_duplicata_watermark(inventory_client, monkeypatch):
+    client, shop_id, unit_id = inventory_client
+    location = _create_location(client, shop_id)
+    product = _create_product(
+        client, shop_id, unit_id, purchase_price="10", sale_price="20"
+    )
+    receipt = client.post(
+        "/api/inventory/transactions",
+        json={
+            "shop_id": str(shop_id),
+            "transaction_type": "initial_stock",
+            "product_id": product["id"],
+            "quantity": "2",
+            "destination_location_id": location["id"],
+        },
+    )
+    assert receipt.status_code == 201, receipt.text
+    invoice = _create_document(client, shop_id, product["id"], location["id"])
+    validated = client.post(f"/api/documents/{invoice['id']}/validate?shop_id={shop_id}")
+    assert validated.status_code == 200, validated.text
+
+    printed_html = []
+
+    class TestRenderer:
+        def __init__(self, string, base_url):
+            printed_html.append(string)
+
+        def write_pdf(self):
+            return b"%PDF-test"
+
+    monkeypatch.setitem(
+        sys.modules, "weasyprint", type("RendererModule", (), {"HTML": TestRenderer})
+    )
+    pdf_url = f"/api/documents/{invoice['id']}/pdf?shop_id={shop_id}"
+    first_print = client.get(pdf_url)
+    second_print = client.get(pdf_url)
+    assert first_print.status_code == 200, first_print.text
+    assert second_print.status_code == 200, second_print.text
+    assert "<h1>FACTURE VTE-" in printed_html[0]
+    assert "DUPLICATA" not in printed_html[0]
+    assert '<div class="watermark">DUPLICATA</div>' in printed_html[1]
