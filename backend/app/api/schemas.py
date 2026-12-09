@@ -11,6 +11,17 @@ class LoginRequest(BaseModel):
     password: str = Field(min_length=1, max_length=1024)
 
 
+class AdminPasswordReset(BaseModel):
+    new_password: str = Field(min_length=11, max_length=1024)
+    confirm_password: str = Field(min_length=11, max_length=1024)
+
+    @model_validator(mode="after")
+    def passwords_match(self):
+        if self.new_password != self.confirm_password:
+            raise ValueError("Passwords do not match.")
+        return self
+
+
 class UserCreate(BaseModel):
     username: str = Field(min_length=1, max_length=120)
     full_name: str = Field(min_length=1, max_length=200)
@@ -49,6 +60,8 @@ class ProductCreate(BaseModel):
     category_id: UUID | None = None
     description: str | None = None
     minimum_stock: Decimal | None = Field(default=None, ge=0, max_digits=18, decimal_places=3)
+    purchase_price: Decimal | None = Field(default=None, ge=0, max_digits=18, decimal_places=3)
+    sale_price: Decimal | None = Field(default=None, ge=0, max_digits=18, decimal_places=3)
     notes: str | None = None
 
     @field_validator("internal_reference", "designation")
@@ -66,6 +79,8 @@ class ProductUpdate(BaseModel):
     category_id: UUID | None = None
     description: str | None = None
     minimum_stock: Decimal | None = Field(default=None, ge=0, max_digits=18, decimal_places=3)
+    purchase_price: Decimal | None = Field(default=None, ge=0, max_digits=18, decimal_places=3)
+    sale_price: Decimal | None = Field(default=None, ge=0, max_digits=18, decimal_places=3)
     notes: str | None = None
     is_active: bool | None = None
 
@@ -90,6 +105,8 @@ class ProductRead(BaseModel):
     unit_code: str | None = None
     description: str | None
     minimum_stock: Decimal | None
+    purchase_price: Decimal | None
+    sale_price: Decimal | None
     notes: str | None
     is_active: bool
     stock_quantity: Decimal = Decimal("0")
@@ -220,3 +237,351 @@ class InventoryTransactionRead(BaseModel):
     transaction_date: datetime
     posted_at: datetime
     line: InventoryMovementRead
+
+
+class NamedCatalogEntry(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    name: str
+    is_active: bool
+
+
+class CatalogEntryCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=160)
+
+    @field_validator("name")
+    @classmethod
+    def normalize_name(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("Name must not be blank.")
+        return normalized
+
+
+class CategoryCreate(CatalogEntryCreate):
+    parent_category_id: UUID | None = None
+
+
+class ProductIdentifierCreate(BaseModel):
+    product_id: UUID
+    identifier_type: Literal["manufacturer", "oem", "aftermarket", "barcode", "supplier"]
+    identifier_value: str = Field(min_length=1, max_length=160)
+    source_brand_id: UUID | None = None
+    is_primary: bool = False
+
+    @field_validator("identifier_value")
+    @classmethod
+    def normalize_identifier(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("Identifier must not be blank.")
+        return normalized
+
+
+class ProductIdentifierRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    product_id: UUID
+    identifier_type: str
+    identifier_value: str
+    source_brand_id: UUID | None
+    is_primary: bool
+
+
+class PriceCalculationRequest(BaseModel):
+    purchase_price: Decimal = Field(ge=0, max_digits=18, decimal_places=3)
+    target_margin_percent: Decimal = Field(ge=0, lt=100, max_digits=7, decimal_places=4)
+    tax_rate: Decimal = Field(default=Decimal("0"), ge=0, le=100, max_digits=7, decimal_places=4)
+
+
+class PriceCalculationRead(BaseModel):
+    purchase_price: Decimal
+    target_margin_percent: Decimal
+    tax_rate: Decimal
+    sale_price_excluding_tax: Decimal
+    tax_amount: Decimal
+    sale_price_including_tax: Decimal
+
+
+class ThirdPartyCreate(BaseModel):
+    party_type: Literal["customer", "supplier", "both"]
+    display_name: str = Field(min_length=1, max_length=200)
+    legal_name: str | None = Field(default=None, max_length=240)
+    tax_identifier: str | None = Field(default=None, max_length=120)
+    phone: str | None = Field(default=None, max_length=80)
+    email: str | None = Field(default=None, max_length=240)
+    address: str | None = Field(default=None, max_length=1000)
+    notes: str | None = Field(default=None, max_length=2000)
+
+    @field_validator("display_name")
+    @classmethod
+    def normalize_display_name(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("Display name must not be blank.")
+        return normalized
+
+
+class ThirdPartyUpdate(BaseModel):
+    party_type: Literal["customer", "supplier", "both"] | None = None
+    display_name: str | None = Field(default=None, min_length=1, max_length=200)
+    legal_name: str | None = Field(default=None, max_length=240)
+    tax_identifier: str | None = Field(default=None, max_length=120)
+    phone: str | None = Field(default=None, max_length=80)
+    email: str | None = Field(default=None, max_length=240)
+    address: str | None = Field(default=None, max_length=1000)
+    notes: str | None = Field(default=None, max_length=2000)
+    is_active: bool | None = None
+
+    @field_validator("display_name")
+    @classmethod
+    def normalize_update_name(cls, value: str | None) -> str | None:
+        if value is not None and not value.strip():
+            raise ValueError("Display name must not be blank.")
+        return value.strip() if value is not None else None
+
+
+class ThirdPartyRead(ThirdPartyCreate):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    is_active: bool
+
+
+class DocumentLineCreate(BaseModel):
+    product_id: UUID
+    quantity: Decimal = Field(gt=0, max_digits=18, decimal_places=3)
+    unit_price: Decimal | None = Field(default=None, ge=0, max_digits=18, decimal_places=3)
+    tax_rate: Decimal = Field(default=Decimal("0"), ge=0, le=100, max_digits=7, decimal_places=4)
+    source_location_id: UUID | None = None
+    destination_location_id: UUID | None = None
+
+
+class BusinessDocumentCreate(BaseModel):
+    shop_id: UUID
+    document_type: Literal["sale", "purchase"]
+    third_party_id: UUID | None = None
+    currency: str = Field(default="TND", min_length=3, max_length=3)
+    tax_regime: str | None = Field(default=None, max_length=80)
+    reference_number: str | None = Field(default=None, max_length=120)
+    document_date: datetime | None = None
+    discount_percent: Decimal = Field(
+        default=Decimal("0"), ge=0, le=100, max_digits=7, decimal_places=4
+    )
+    stamp_amount: Decimal = Field(default=Decimal("0"), ge=0, max_digits=18, decimal_places=3)
+    lines: list[DocumentLineCreate] = Field(min_length=1, max_length=200)
+
+    @field_validator("document_date")
+    @classmethod
+    def require_document_date_timezone(cls, value: datetime | None) -> datetime | None:
+        if value is not None and value.utcoffset() is None:
+            raise ValueError("document_date must include a timezone.")
+        return value.astimezone(UTC) if value is not None else None
+
+    @field_validator("currency")
+    @classmethod
+    def normalize_currency(cls, value: str) -> str:
+        return value.strip().upper()
+
+
+class DocumentLineRead(BaseModel):
+    id: UUID
+    line_number: int
+    product_id: UUID
+    product_reference: str
+    product_designation: str
+    quantity: Decimal
+    unit_price: Decimal
+    tax_rate: Decimal
+    source_location_id: UUID | None
+    destination_location_id: UUID | None
+    net_amount: Decimal
+    discount_amount: Decimal
+    taxable_amount: Decimal
+    tax_amount: Decimal
+    total_amount: Decimal
+
+
+class BusinessDocumentRead(BaseModel):
+    id: UUID
+    shop_id: UUID
+    document_type: str
+    status: str
+    document_number: str | None
+    third_party_id: UUID | None
+    currency: str
+    tax_regime: str | None
+    reference_number: str | None
+    document_date: datetime
+    subtotal: Decimal
+    discount_percent: Decimal
+    discount_amount: Decimal
+    tax_amount: Decimal
+    stamp_amount: Decimal
+    total_amount: Decimal
+    paid_amount: Decimal
+    outstanding_amount: Decimal
+    payment_status: Literal["unpaid", "partially_paid", "paid"]
+    lines: list[DocumentLineRead]
+
+
+class PaymentCreate(BaseModel):
+    amount: Decimal = Field(gt=0, max_digits=18, decimal_places=3)
+    payment_method: Literal["cash", "card", "bank_transfer", "cheque", "other"]
+    reference_number: str | None = Field(default=None, max_length=120)
+    payment_date: datetime | None = None
+
+    @field_validator("payment_date")
+    @classmethod
+    def require_payment_date_timezone(cls, value: datetime | None) -> datetime | None:
+        if value is not None and value.utcoffset() is None:
+            raise ValueError("payment_date must include a timezone.")
+        return value.astimezone(UTC) if value is not None else None
+
+
+class PaymentRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    document_id: UUID
+    amount: Decimal
+    payment_method: str
+    reference_number: str | None
+    payment_date: datetime
+    status: str
+    reversal_reason: str | None
+
+
+class PaymentReverse(BaseModel):
+    reason: str = Field(min_length=3, max_length=500)
+
+    @field_validator("reason")
+    @classmethod
+    def normalize_reversal_reason(cls, value: str) -> str:
+        normalized = value.strip()
+        if len(normalized) < 3:
+            raise ValueError("A clear reversal reason is required.")
+        return normalized
+
+
+class StocktakeCreate(BaseModel):
+    shop_id: UUID
+    notes: str | None = Field(default=None, max_length=1000)
+
+
+class StocktakeCount(BaseModel):
+    counted_quantity: Decimal = Field(ge=0, max_digits=18, decimal_places=3)
+    notes: str | None = Field(default=None, max_length=1000)
+
+
+class ImportPreviewRow(BaseModel):
+    row_number: int
+    internal_reference: str
+    designation: str
+    unit_code: str
+    brand: str | None
+    category: str | None
+    minimum_stock: Decimal | None
+    purchase_price: Decimal | None
+    sale_price: Decimal | None
+    notes: str | None
+    errors: list[str]
+
+
+class ImportPreviewRead(BaseModel):
+    filename: str
+    row_count: int
+    valid_count: int
+    error_count: int
+    rows: list[ImportPreviewRow]
+
+
+class ImportJobRead(BaseModel):
+    id: UUID
+    source_filename: str
+    import_type: str
+    status: str
+    row_count: int
+    imported_count: int
+    error_count: int
+    created_at: datetime
+
+
+class StocktakeItemRead(BaseModel):
+    id: UUID
+    product_id: UUID
+    product_reference: str
+    product_designation: str
+    location_id: UUID
+    location_code: str
+    expected_quantity: Decimal
+    counted_quantity: Decimal | None
+    discrepancy: Decimal | None
+    notes: str | None
+
+
+class StocktakeRead(BaseModel):
+    id: UUID
+    shop_id: UUID
+    status: str
+    started_at: datetime
+    completed_at: datetime | None
+    notes: str | None
+    items: list[StocktakeItemRead]
+
+
+class StockAlertRead(BaseModel):
+    product_id: UUID
+    internal_reference: str
+    designation: str
+    minimum_stock: Decimal
+    stock_quantity: Decimal
+    shortage_quantity: Decimal
+
+
+class ValuationLineRead(BaseModel):
+    product_id: UUID
+    internal_reference: str
+    designation: str
+    quantity: Decimal
+    purchase_price: Decimal | None
+    estimated_value: Decimal | None
+
+
+class InventoryValuationRead(BaseModel):
+    valuation_basis: str
+    currency: str
+    total_valued: Decimal
+    unpriced_quantity: Decimal
+    items: list[ValuationLineRead]
+
+
+class MonthlySummaryRead(BaseModel):
+    year: int
+    month: int
+    currency: str
+    sales_document_count: int
+    sales_subtotal: Decimal
+    sales_discount: Decimal
+    sales_tax: Decimal
+    sales_stamp: Decimal
+    sales_total: Decimal
+    purchase_document_count: int
+    purchase_subtotal: Decimal
+    purchase_tax: Decimal
+    purchase_total: Decimal
+    payments_received: Decimal
+    payments_made: Decimal
+    is_official_tax_declaration: bool = False
+
+
+class AuditLogRead(BaseModel):
+    id: UUID
+    user_id: UUID | None
+    action: str
+    entity_type: str
+    entity_id: UUID | None
+    occurred_at: datetime
+    details: dict

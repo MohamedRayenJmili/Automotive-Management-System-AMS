@@ -1,7 +1,7 @@
-# Development workflow (local inventory prototype)
+# Development workflow (local AMS prototype)
 
-This is the workflow Phase 1 must implement. Commands assume Windows 11 +
-PowerShell; paths relative to the repository root.
+Commands assume Windows 11 + PowerShell; paths are relative to the repository
+root.
 
 ## Requirements
 
@@ -46,17 +46,41 @@ FastAPI service.
 
 The UI currently supports product creation/search, location creation, opening
 stock, receipt, issue, transfer, adjustments, balance review, and movement
-history. It is an inventory prototype, not a production-ready release.
+history. Phase 4 shop workflows are available through the API and interactive
+OpenAPI docs at `/api/docs`; dedicated workflow pages are a later phase.
+
+## Phase 4 workflows
+
+The backend exposes catalog brands/categories and product identifiers, target
+margin price calculation, customer/supplier records, draft/validated/cancelled
+sales and purchase documents, payments, stock alerts and valuation, stocktakes,
+CSV/XLSX product import, monthly management summaries, audit logs, and optional
+PDF rendering.
+
+Imports require `internal_reference` and `designation`; optional columns are
+`unit_code`, `brand`, `category`, `minimum_stock`, `purchase_price`, `sale_price`,
+and `notes`. CSV decimal values use a dot. The entire import is rejected when
+any row has an error.
+
+Tax rates and stamp amounts have no assumed defaults. Reports are management
+summaries and are not certified tax declarations. Valuation uses current product
+purchase prices as an estimate, excluding unpriced quantities; it does not
+implement FIFO or weighted-average accounting. Product purchase prices remain
+manually maintained and are not overwritten by purchase documents.
+
+PDF generation loads WeasyPrint lazily. Install the optional extra from
+`backend` with `..\\.venv\\Scripts\\python.exe -m pip install -e ".[pdf]"`.
 
 ## Tests & lint
 
 ```powershell
 Set-Location .\backend
 ..\.venv\Scripts\python.exe -m pytest
-..\.venv\Scripts\ruff check .
+..\.venv\Scripts\ruff check app tests
 ```
 
-CI (`.github/workflows/ci.yml`) runs exactly these on every push.
+GitHub Actions CI is not configured yet; run these checks locally before
+publishing changes.
 
 ## Environment variables (see `backend/.env.example`)
 

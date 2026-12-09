@@ -1,5 +1,12 @@
 from app.models.base import Base
-from app.models.catalog import Brand, Category, Product, ProductIdentifier, Unit
+from app.models.catalog import Brand, CatalogImportJob, Category, Product, ProductIdentifier, Unit
+from app.models.commerce import (
+    BusinessDocument,
+    BusinessDocumentLine,
+    DocumentSequence,
+    Payment,
+    ThirdParty,
+)
 from app.models.core import (
     Organization,
     Permission,
@@ -23,10 +30,15 @@ __all__ = [
     "AuditLog",
     "Base",
     "Brand",
+    "BusinessDocument",
+    "BusinessDocumentLine",
+    "CatalogImportJob",
     "Category",
+    "DocumentSequence",
     "InventoryTransaction",
     "InventoryTransactionLine",
     "Organization",
+    "Payment",
     "Permission",
     "Product",
     "ProductIdentifier",
@@ -38,6 +50,7 @@ __all__ = [
     "StocktakingSession",
     "StorageLocation",
     "SystemSetting",
+    "ThirdParty",
     "Unit",
     "User",
     "UserShopRole",

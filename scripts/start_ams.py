@@ -1,3 +1,4 @@
+import os
 import shutil
 import subprocess
 import sys
@@ -7,6 +8,79 @@ from urllib.error import URLError
 from urllib.request import urlopen
 
 STARTUP_TIMEOUT_SECONDS = 90
+DOCKER_START_TIMEOUT_SECONDS = 180
+
+
+def docker_engine_ready(docker_cli: str) -> bool:
+    try:
+        result = subprocess.run(
+            [docker_cli, "info"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+            timeout=10,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return result.returncode == 0
+
+
+def find_docker_desktop() -> Path | None:
+    candidates = [
+        Path(os.environ.get("ProgramFiles", r"C:\Program Files"))
+        / "Docker"
+        / "Docker"
+        / "Docker Desktop.exe",
+        Path(os.environ.get("ProgramW6432", r"C:\Program Files"))
+        / "Docker"
+        / "Docker"
+        / "Docker Desktop.exe",
+    ]
+    local_app_data = os.environ.get("LOCALAPPDATA")
+    if local_app_data:
+        candidates.append(
+            Path(local_app_data) / "Programs" / "Docker" / "Docker" / "Docker Desktop.exe"
+        )
+    return next((candidate for candidate in candidates if candidate.is_file()), None)
+
+
+def ensure_docker_engine() -> None:
+    docker_cli = shutil.which("docker.exe") or shutil.which("docker")
+    if not docker_cli:
+        raise RuntimeError(
+            "Docker Desktop is required. Install it, then run this launcher again."
+        )
+    if docker_engine_ready(docker_cli):
+        return
+
+    desktop_app = find_docker_desktop()
+    if desktop_app is None:
+        raise RuntimeError(
+            "Docker is installed but its engine is stopped. Start Docker Desktop, wait "
+            "until it reports that the engine is running, then retry."
+        )
+
+    print("Docker engine is stopped; opening Docker Desktop...")
+    try:
+        subprocess.Popen(
+            [str(desktop_app)],
+            cwd=desktop_app.parent,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    except OSError as error:
+        raise RuntimeError(f"Could not open Docker Desktop: {error}") from error
+
+    print("Waiting for Docker Desktop to become ready...")
+    deadline = time.monotonic() + DOCKER_START_TIMEOUT_SECONDS
+    while time.monotonic() < deadline:
+        if docker_engine_ready(docker_cli):
+            return
+        time.sleep(3)
+    raise RuntimeError(
+        "Docker Desktop did not start its engine within "
+        f"{DOCKER_START_TIMEOUT_SECONDS} seconds. Open Docker Desktop and retry."
+    )
 
 
 def wait_for_service(name: str, url: str, process: subprocess.Popen) -> None:
@@ -47,6 +121,8 @@ def start() -> int:
     powershell = shutil.which("powershell.exe") or shutil.which("powershell")
     if not powershell:
         raise RuntimeError("Windows PowerShell is required to run the PostgreSQL setup.")
+
+    ensure_docker_engine()
 
     print("Preparing the Python environment, PostgreSQL, and database schema...")
     subprocess.run(

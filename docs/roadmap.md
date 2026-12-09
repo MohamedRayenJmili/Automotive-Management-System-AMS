@@ -57,18 +57,23 @@ and verify backup restoration and access controls.
 - The first inventory-only functional prototype is implemented: authenticated
   product create/search/update, storage locations, and ledger-backed inventory
   transactions with balances and movement history.
-- The production PostgreSQL migration has not yet been executed in this
-  environment; run it and complete PostgreSQL integration tests before real use.
-- Produits CRUD + search + price calculator; marques/categories.
-- Tiers CRUD. Documents: create/edit/validate/cancel for vente & achat, line
-  totals, VAT regime, stamp duty, sequential numbering, stock movements, PDF
-  invoice generation (WeasyPrint, lazily imported per C3).
-- Payments, stock alerts/movements/inventory/valuation, declarations service,
-  CSV/XLSX import with preview + history, audit log.
+- Product pricing, margin calculator, brands/categories, product identifiers,
+  third-party CRUD, and sale/purchase document draft/validation/cancellation are
+  implemented and API-tested.
+- Validation calculates rounded line/document totals, allocates sequential
+  numbers, and posts ledger movements. Payment posting/reversal, stock alerts,
+  stocktakes, estimated valuation, monthly management summaries, audit queries,
+  CSV/XLSX import preview/history, and optional WeasyPrint output are implemented.
+- PostgreSQL migrations `0002_phase4`, `0003_phase4_staff_permissions`, and
+  `0004_product_price_constraints` have been applied and verified against the
+  local PostgreSQL service. The legacy SQLite importer remains deferred under
+  Phase 3 pending reconciliation decisions.
 
 **Exit check:** an agreed "day in the shop" scenario (sell, buy, pay, count
-stock, print invoice) completed via API tests with synthetic data — no hand edits
-in the DB.
+stock, print invoice) is exercised through synthetic API tests without hand
+edits in the DB. Local tests, backend lint, frontend build, and PostgreSQL
+migration checks pass. Legal tax/numbering compliance and production readiness
+remain pending owner/accountant review.
 
 ## Phase 5 — Frontend
 

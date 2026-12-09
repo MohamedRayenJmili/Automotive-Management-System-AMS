@@ -142,6 +142,9 @@ td strong { color: #25342b; font-size: 10px; font-weight: 700; }
 .login-card h1 { font-size: 27px; }
 .login-card .muted { margin-bottom: 23px; }
 .login-footnote { margin: 20px 0 0; padding-top: 15px; border-top: 1px solid var(--line); color: #9ba69e; font-size: 9px; text-align: center; }
+.login-toggle { justify-self: center; }
+.reset-warning { margin: 0; font-size: 10px; line-height: 1.5; }
+.success-message { margin: 0; color: #356b46; background: #edf7ef; border-radius: 6px; padding: 8px 10px; font-size: 10px; }
 .form-stack { display: grid; gap: 14px; }
 .form-stack label { display: grid; gap: 7px; color: #526057; font-size: 10px; font-weight: 700; }
 .form-stack input, .form-stack select { width: 100%; height: 38px; border: 1px solid #e2e9e3; border-radius: 7px; background: #fff; padding: 0 10px; color: #28382f; outline: none; font-size: 11px; }

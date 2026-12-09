@@ -1,22 +1,28 @@
+import ipaddress
 import logging
 from datetime import UTC, datetime
 from decimal import Decimal
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import func, or_, select, text, update
-from sqlalchemy.dialects.postgresql import insert as pg_insert
-from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from sqlalchemy import func, or_, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, aliased
 
+from app.api.catalog_routes import catalog_router
+from app.api.commerce_routes import commerce_router
 from app.api.dependencies import (
     get_current_user,
     get_user_shop_ids,
     is_administrator,
     require_shop_permission,
 )
+from app.api.import_routes import import_router
+from app.api.inventory_admin_routes import inventory_admin_router
+from app.api.pdf_routes import pdf_router
+from app.api.reports_routes import reports_router
 from app.api.schemas import (
+    AdminPasswordReset,
     InventoryMovementCreate,
     InventoryMovementRead,
     InventoryTransactionRead,
@@ -34,6 +40,7 @@ from app.api.schemas import (
     UserSummary,
 )
 from app.bootstrap import OWNER_PERMISSIONS
+from app.core.config import settings
 from app.core.database import get_db
 from app.core.security import create_access_token, hash_password, verify_password
 from app.models import (
@@ -53,6 +60,7 @@ from app.models import (
     User,
     UserShopRole,
 )
+from app.services.inventory import upsert_stock_balance_delta
 
 api_router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -94,6 +102,47 @@ def login(payload: LoginRequest, session: Session = Depends(get_db)):
         ),
         shops=shops,
     )
+
+
+@api_router.post("/auth/admin-password-reset")
+def reset_admin_password(
+    payload: AdminPasswordReset,
+    request: Request,
+    session: Session = Depends(get_db),
+):
+    client_host = request.client.host if request.client else ""
+    try:
+        is_local_request = ipaddress.ip_address(client_host).is_loopback
+    except ValueError:
+        is_local_request = False
+    if settings.environment.lower() != "development" or not is_local_request:
+        raise HTTPException(
+            status_code=403,
+            detail="Administrator password recovery is available only in local development.",
+        )
+
+    username = settings.bootstrap_admin_username.strip()
+    user = session.scalar(select(User).where(func.lower(User.username) == username.lower()))
+    if user is None or not user.is_active or not is_administrator(user, session):
+        raise HTTPException(
+            status_code=404,
+            detail="The configured active administrator account was not found.",
+        )
+
+    user.password_hash = hash_password(payload.new_password)
+    session.add(
+        AuditLog(
+            id=uuid4(),
+            organization_id=user.organization_id,
+            user_id=user.id,
+            action="user.admin_password_reset",
+            entity_type="user",
+            entity_id=user.id,
+            details={"source": "local_development_recovery"},
+        )
+    )
+    session.commit()
+    return {"status": "ok"}
 
 
 @api_router.post("/users", response_model=UserSummary, status_code=201)
@@ -144,14 +193,11 @@ def create_user(
         session.add(role)
         session.flush()
 
+    staff_permission_codes = [code for code, _ in OWNER_PERMISSIONS if code != "system.audit.read"]
     permissions = list(
-        session.scalars(
-            select(Permission).where(
-                Permission.code.in_([code for code, _ in OWNER_PERMISSIONS])
-            )
-        )
+        session.scalars(select(Permission).where(Permission.code.in_(staff_permission_codes)))
     )
-    if len(permissions) != len(OWNER_PERMISSIONS):
+    if len(permissions) != len(staff_permission_codes):
         raise RuntimeError("Inventory permissions are not initialized.")
     existing_permission_ids = set(
         session.scalars(
@@ -256,6 +302,8 @@ def _product_read(
         unit_code=unit.code if unit else None,
         description=product.description,
         minimum_stock=product.minimum_stock,
+        purchase_price=product.purchase_price,
+        sale_price=product.sale_price,
         notes=product.notes,
         is_active=product.is_active,
         stock_quantity=stock_quantity
@@ -367,6 +415,8 @@ def create_product(
         category_id=payload.category_id,
         description=payload.description,
         minimum_stock=payload.minimum_stock,
+        purchase_price=payload.purchase_price,
+        sale_price=payload.sale_price,
         notes=payload.notes,
     )
     session.add(product)
@@ -547,53 +597,6 @@ def create_location(
     return location
 
 
-def _stock_balance_upsert(session: Session, values: dict) -> bool:
-    dialect = session.get_bind().dialect.name
-    table = StockBalance.__table__
-    delta = values["quantity"]
-    key_filters = (
-        table.c.shop_id == values["shop_id"],
-        table.c.product_id == values["product_id"],
-        table.c.storage_location_id == values["storage_location_id"],
-    )
-
-    if delta < 0:
-        statement = (
-            update(StockBalance)
-            .where(
-                *key_filters,
-                table.c.quantity + delta >= 0,
-            )
-            .values(
-                quantity=table.c.quantity + delta,
-                updated_at=values["updated_at"],
-            )
-        )
-        return session.execute(statement).rowcount == 1
-
-    if dialect == "postgresql":
-        insert_statement = pg_insert(StockBalance).values(**values)
-    elif dialect == "sqlite":
-        insert_statement = sqlite_insert(StockBalance).values(**values)
-    else:
-        raise RuntimeError(f"Unsupported database dialect for stock posting: {dialect}")
-
-    statement = insert_statement.on_conflict_do_update(
-        index_elements=[
-            table.c.shop_id,
-            table.c.product_id,
-            table.c.storage_location_id,
-        ],
-        set_={
-            "quantity": table.c.quantity + insert_statement.excluded.quantity,
-            "updated_at": datetime.now(UTC),
-        },
-        where=table.c.quantity + insert_statement.excluded.quantity >= 0,
-    )
-    result = session.execute(statement)
-    return result.rowcount == 1
-
-
 @api_router.post(
     "/inventory/transactions", response_model=InventoryTransactionRead, status_code=201
 )
@@ -705,7 +708,7 @@ def post_inventory_transaction(
     session.add_all((transaction, line, audit_log))
     try:
         for location_id, delta in sorted(effects.items(), key=lambda item: str(item[0])):
-            if not _stock_balance_upsert(
+            if not upsert_stock_balance_delta(
                 session,
                 {
                     "organization_id": user.organization_id,
@@ -878,3 +881,12 @@ def list_inventory_movements(
         )
         for transaction, line, product, source_location, destination_location in rows
     ]
+
+
+# Keep the API resources in focused modules while retaining one `/api` mount point.
+api_router.include_router(catalog_router)
+api_router.include_router(commerce_router)
+api_router.include_router(inventory_admin_router)
+api_router.include_router(import_router)
+api_router.include_router(pdf_router)
+api_router.include_router(reports_router)

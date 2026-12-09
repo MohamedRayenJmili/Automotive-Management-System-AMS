@@ -31,6 +31,18 @@ OWNER_PERMISSIONS = (
     ("inventory.location.write", "Manage storage locations"),
     ("inventory.balance.read", "View stock balances"),
     ("inventory.transaction.post", "Post inventory movements"),
+    ("catalog.brand.write", "Manage product brands"),
+    ("catalog.category.write", "Manage product categories"),
+    ("catalog.identifier.write", "Manage product identifiers"),
+    ("catalog.import.write", "Import catalog products"),
+    ("commerce.parties.read", "View customers and suppliers"),
+    ("commerce.parties.write", "Manage customers and suppliers"),
+    ("commerce.documents.read", "View business documents"),
+    ("commerce.documents.write", "Create and manage business documents"),
+    ("commerce.payments.write", "Record and reverse payments"),
+    ("inventory.stocktaking.read", "View stocktakes"),
+    ("inventory.stocktaking.write", "Manage and post stocktakes"),
+    ("system.audit.read", "View the audit log"),
 )
 
 

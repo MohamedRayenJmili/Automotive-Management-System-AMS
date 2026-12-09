@@ -36,6 +36,7 @@ function App() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [showAdminPasswordReset, setShowAdminPasswordReset] = useState(false);
   const [showProduct, setShowProduct] = useState(false);
   const [showLocation, setShowLocation] = useState(false);
   const [showMovement, setShowMovement] = useState(false);
@@ -112,6 +113,29 @@ function App() {
     }
   }
 
+  async function handleAdminPasswordReset(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    setError("");
+    setNotice("");
+    const form = new FormData(event.currentTarget);
+    try {
+      await api("/auth/admin-password-reset", null, {
+        method: "POST",
+        body: JSON.stringify({
+          new_password: form.get("new_password"),
+          confirm_password: form.get("confirm_password"),
+        }),
+      });
+      setShowAdminPasswordReset(false);
+      setNotice("Administrator password changed. Sign in with your new password.");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Password reset failed.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   function signOut() {
     setToken(null);
     setUser(null);
@@ -129,26 +153,89 @@ function App() {
           <div className="brand-mark">A</div>
           <p className="eyebrow">AUTOMOTIVE MANAGEMENT SYSTEM</p>
           <h1>Parts, in order.</h1>
-          <p className="muted">Sign in to your local inventory workspace.</p>
-          <form onSubmit={handleLogin} className="form-stack">
-            <label>
-              Username
-              <input name="username" autoComplete="username" defaultValue="admin" required />
-            </label>
-            <label>
-              Password
-              <input
-                name="password"
-                type="password"
-                autoComplete="current-password"
-                required
-              />
-            </label>
-            {error && <p className="error-message">{error}</p>}
-            <button className="button button-primary" disabled={busy}>
-              {busy ? "Signing in..." : "Sign in"}
-            </button>
-          </form>
+          {showAdminPasswordReset ? (
+            <>
+              <p className="muted">Set a new password for the local administrator account.</p>
+              <form
+                key="admin-password-reset"
+                onSubmit={handleAdminPasswordReset}
+                className="form-stack"
+              >
+                <label>
+                  New password
+                  <input
+                    name="new_password"
+                    type="password"
+                    autoComplete="new-password"
+                    minLength={11}
+                    required
+                  />
+                </label>
+                <label>
+                  Confirm new password
+                  <input
+                    name="confirm_password"
+                    type="password"
+                    autoComplete="new-password"
+                    minLength={11}
+                    required
+                  />
+                </label>
+                <p className="muted reset-warning">
+                  Recovery is enabled only on this computer in local development.
+                </p>
+                {error && <p className="error-message" role="alert">{error}</p>}
+                <button className="button button-primary" disabled={busy}>
+                  {busy ? "Changing password..." : "Set new password"}
+                </button>
+                <button
+                  className="text-button login-toggle"
+                  type="button"
+                  onClick={() => {
+                    setShowAdminPasswordReset(false);
+                    setError("");
+                  }}
+                >
+                  Back to sign in
+                </button>
+              </form>
+            </>
+          ) : (
+            <>
+              <p className="muted">Sign in to your local inventory workspace.</p>
+              <form key="sign-in" onSubmit={handleLogin} className="form-stack">
+                <label>
+                  Username
+                  <input name="username" autoComplete="username" defaultValue="admin" required />
+                </label>
+                <label>
+                  Password
+                  <input
+                    name="password"
+                    type="password"
+                    autoComplete="current-password"
+                    required
+                  />
+                </label>
+                {error && <p className="error-message" role="alert">{error}</p>}
+                {notice && <p className="success-message" role="status">{notice}</p>}
+                <button className="button button-primary" disabled={busy}>
+                  {busy ? "Signing in..." : "Sign in"}
+                </button>
+                <button
+                  className="text-button login-toggle"
+                  type="button"
+                  onClick={() => {
+                    setShowAdminPasswordReset(true);
+                    setError("");
+                    setNotice("");
+                  }}
+                >
+                  Reset local administrator password
+                </button>
+              </form>
+            </>
+          )}
           <p className="login-footnote">Local-first inventory · Secure shop access</p>
         </section>
       </main>
