@@ -8,9 +8,11 @@ import {
   Location,
   Login,
   Movement,
+  ProductFitment,
   Product,
   Unit,
   User,
+  Vehicle,
 } from "./api";
 
 type View = "overview" | "products" | "stock" | "activity" | "accounts" | "sales";
@@ -46,6 +48,7 @@ function App() {
   const [showAdminPasswordReset, setShowAdminPasswordReset] = useState(false);
   const [showProduct, setShowProduct] = useState(false);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
+  const [fitmentProduct, setFitmentProduct] = useState<Product | null>(null);
   const [showLocation, setShowLocation] = useState(false);
   const [showMovement, setShowMovement] = useState(false);
   const [movementProductId, setMovementProductId] = useState<string | null>(null);
@@ -155,6 +158,7 @@ function App() {
     setBalances([]);
     setLocations([]);
     setMovements([]);
+    setFitmentProduct(null);
   }
 
   if (!token || !user || !shopId) {
@@ -361,6 +365,7 @@ function App() {
                   balances={balances}
                   onSelect={() => setView("products")}
                   onEdit={setEditingProduct}
+                  onManageFitments={setFitmentProduct}
                   onPlaceStock={(product) => {
                     setMovementProductId(product.id);
                     setShowMovement(true);
@@ -388,6 +393,7 @@ function App() {
                 products={visibleProducts}
                 balances={balances}
                 onEdit={setEditingProduct}
+                onManageFitments={setFitmentProduct}
                 onPlaceStock={(product) => {
                   setMovementProductId(product.id);
                   setShowMovement(true);
@@ -500,6 +506,21 @@ function App() {
           }}
         />
       </Modal>}
+      {fitmentProduct && <Modal
+        title={`Vehicle compatibility · ${fitmentProduct.internal_reference}`}
+        wide
+        onClose={() => setFitmentProduct(null)}
+      >
+        <ProductFitmentManager
+          token={token}
+          shopId={shopId}
+          product={fitmentProduct}
+          onChanged={async () => {
+            await loadData();
+            setNotice("Vehicle compatibility updated.");
+          }}
+        />
+      </Modal>}
       {showLocation && <Modal title="Add storage location" onClose={() => setShowLocation(false)}>
         <LocationForm
           token={token}
@@ -578,28 +599,33 @@ function ProductTable(props: {
   balances: Balance[];
   onSelect?: () => void;
   onEdit?: (product: Product) => void;
+  onManageFitments?: (product: Product) => void;
   onPlaceStock?: (product: Product) => void;
 }) {
   if (props.products.length === 0) return <EmptyState title="No products found" text="Try another search or add your first product." />;
   return <div className="table-scroll">
     <table>
-      <thead><tr><th>Product</th><th>Brand</th><th>Locations</th><th className="align-right">Purchase (TND)</th><th className="align-right">Sale (TND)</th><th className="align-right">Available</th><th>Status</th>{(props.onEdit || props.onPlaceStock) && <th></th>}</tr></thead>
+      <thead><tr><th>Product</th><th>Brand</th><th>Locations</th><th className="align-right">Purchase (TND)</th><th className="align-right">Sale (TND)</th><th className="align-right">Available</th><th>Status</th>{(props.onEdit || props.onManageFitments || props.onPlaceStock) && <th></th>}</tr></thead>
       <tbody>{props.products.map((product) => {
         const low = product.minimum_stock !== null && Number(product.stock_quantity) <= Number(product.minimum_stock);
         const placements = props.balances.filter((balance) => balance.product_id === product.id && Number(balance.quantity) > 0);
         return <tr key={product.id} onClick={props.onSelect} className={props.onSelect ? "clickable-row" : ""}>
-          <td><strong>{product.internal_reference}</strong><span className="cell-subtitle">{product.designation}</span>{product.description && <span className="cell-subtitle product-description" title={product.description}>{product.description}</span>}</td>
+          <td><strong>{product.internal_reference}</strong><span className="cell-subtitle">{product.designation}</span>{product.description && <span className="cell-subtitle product-description" title={product.description}>{product.description}</span>}{product.vehicle_summaries.slice(0, 2).map((summary) => <span className="cell-subtitle fitment-summary" key={summary}>Fits {summary}</span>)}{product.vehicle_summaries.length > 2 && <span className="cell-subtitle fitment-summary">+{product.vehicle_summaries.length - 2} more vehicles</span>}</td>
           <td>{product.brand_name ?? <span className="muted">—</span>}</td>
           <td>{placements.length ? placements.map((placement) => <span className="product-placement" key={placement.location_id}>{placement.location_code} · {numberFormat.format(Number(placement.quantity))}</span>) : <span className="muted">Not placed</span>}</td>
           <td className="align-right quantity">{product.purchase_price === null ? <span className="status-low">Not set</span> : priceFormat.format(Number(product.purchase_price))}</td>
           <td className="align-right quantity">{product.sale_price === null ? "—" : priceFormat.format(Number(product.sale_price))}</td>
           <td className="align-right quantity">{numberFormat.format(Number(product.stock_quantity))} <span className="unit-label">{product.unit_code}</span></td>
           <td><span className={`status-pill ${low ? "status-low" : "status-active"}`}><span />{low ? "Low stock" : "In stock"}</span></td>
-          {(props.onEdit || props.onPlaceStock) && <td className="align-right product-row-actions">
+          {(props.onEdit || props.onManageFitments || props.onPlaceStock) && <td className="align-right product-row-actions">
             {props.onEdit && <button className="button button-outline button-small" type="button" onClick={(event) => {
               event.stopPropagation();
               props.onEdit?.(product);
             }}>Edit product</button>}
+            {props.onManageFitments && <button className="button button-outline button-small" type="button" onClick={(event) => {
+              event.stopPropagation();
+              props.onManageFitments?.(product);
+            }}>Vehicles</button>}
             {props.onPlaceStock && <button className="button button-outline button-small" type="button" onClick={(event) => {
               event.stopPropagation();
               props.onPlaceStock?.(product);
@@ -608,6 +634,215 @@ function ProductTable(props: {
         </tr>;
       })}</tbody>
     </table>
+  </div>;
+}
+
+function ProductFitmentManager(props: {
+  token: string;
+  shopId: string;
+  product: Product;
+  onChanged: () => Promise<void>;
+}) {
+  const [fitments, setFitments] = useState<ProductFitment[]>([]);
+  const [vehicles, setVehicles] = useState<Vehicle[]>([]);
+  const [vehicleSearch, setVehicleSearch] = useState("");
+  const [selectedVehicleId, setSelectedVehicleId] = useState("");
+  const [revision, setRevision] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    api<ProductFitment[]>(
+      `/products/${props.product.id}/fitments?shop_id=${encodeURIComponent(props.shopId)}`,
+      props.token,
+    )
+      .then((result) => {
+        if (active) setFitments(result);
+      })
+      .catch((reason: unknown) => {
+        if (active) setError(reason instanceof Error ? reason.message : "Could not load vehicle fitments.");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [props.product.id, props.shopId, props.token, revision]);
+
+  useEffect(() => {
+    let active = true;
+    const timer = window.setTimeout(() => {
+      const query = new URLSearchParams({
+        shop_id: props.shopId,
+        limit: "100",
+      });
+      if (vehicleSearch.trim()) query.set("search", vehicleSearch.trim());
+      api<Vehicle[]>(`/vehicles?${query}`, props.token)
+        .then((result) => {
+          if (!active) return;
+          setVehicles(result);
+          if (selectedVehicleId && !result.some((vehicle) => vehicle.id === selectedVehicleId)) {
+            setSelectedVehicleId("");
+          }
+        })
+        .catch((reason: unknown) => {
+          if (active) setError(reason instanceof Error ? reason.message : "Could not search vehicles.");
+        });
+    }, 180);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [props.shopId, props.token, vehicleSearch, selectedVehicleId]);
+
+  async function archiveFitment(fitment: ProductFitment) {
+    setError("");
+    try {
+      await api(
+        `/products/${props.product.id}/fitments/${fitment.id}?shop_id=${encodeURIComponent(props.shopId)}`,
+        props.token,
+        { method: "PATCH", body: JSON.stringify({ is_active: false }) },
+      );
+      setRevision((value) => value + 1);
+      await props.onChanged();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not remove this fitment.");
+    }
+  }
+
+  return <div className="fitment-manager">
+    <p className="muted">
+      Link this part to reusable vehicle variants. The catalogue list shows a short label;
+      the full engine and body specifications stay here.
+    </p>
+    {error && <p className="error-message" role="alert">{error}</p>}
+    <section className="fitment-list" aria-label="Vehicle compatibility">
+      <h3>Compatible vehicles</h3>
+      {loading ? <p className="muted">Loading fitments…</p> : fitments.length === 0 ? (
+        <EmptyState title="No compatible vehicles recorded" text="Add a vehicle variant below. No catalogue data has been preloaded." />
+      ) : fitments.map((fitment) => (
+        <article className="fitment-card" key={fitment.id}>
+          <div className="fitment-card-heading">
+            <strong>{fitment.vehicle.summary}</strong>
+            <button className="text-button" type="button" onClick={() => void archiveFitment(fitment)}>
+              Remove
+            </button>
+          </div>
+          <div className="fitment-specs">
+            {fitment.vehicle.model_code && <span>Model code: {fitment.vehicle.model_code}</span>}
+            {fitment.vehicle.body_code && <span>Body: {fitment.vehicle.body_code}</span>}
+            {fitment.vehicle.trim && <span>Trim: {fitment.vehicle.trim}</span>}
+            {fitment.vehicle.engine_code && <span>Engine code: {fitment.vehicle.engine_code}</span>}
+            {fitment.vehicle.engine_description && <span>Engine: {fitment.vehicle.engine_description}</span>}
+            {fitment.vehicle.engine_displacement_cc && <span>Displacement: {numberFormat.format(Number(fitment.vehicle.engine_displacement_cc))} cc</span>}
+            {fitment.vehicle.fuel_type && <span>Fuel: {fitment.vehicle.fuel_type}</span>}
+            {fitment.vehicle.power_kw && <span>Power: {fitment.vehicle.power_kw} kW</span>}
+            {(fitment.vehicle.production_start_year || fitment.vehicle.production_end_year) && (
+              <span>
+                Vehicle production: {fitment.vehicle.production_start_year ?? "—"}–{fitment.vehicle.production_end_year ?? "present"}
+              </span>
+            )}
+            {(fitment.start_year || fitment.end_year) && (
+              <span>Part fitment: {fitment.start_year ?? "—"}–{fitment.end_year ?? "present"}</span>
+            )}
+          </div>
+          {fitment.source_application && <p className="fitment-source">{fitment.source_application}</p>}
+          {fitment.source_name && <small className="muted">Source: {fitment.source_name}</small>}
+          {fitment.notes && <small className="muted">{fitment.notes}</small>}
+        </article>
+      ))}
+    </section>
+
+    <section className="fitment-create">
+      <h3>Add compatible vehicle</h3>
+      <FormShell submitLabel="Save vehicle fitment" onSubmit={async (event) => {
+        const data = new FormData(event.currentTarget);
+        const optionalText = (name: string) => String(data.get(name) ?? "").trim() || null;
+        const optionalNumber = (name: string) => {
+          const value = String(data.get(name) ?? "").trim();
+          return value ? Number(value) : null;
+        };
+        const vehicle = selectedVehicleId
+          ? { vehicle_id: selectedVehicleId }
+          : {
+              vehicle: {
+                make: data.get("make"),
+                model: data.get("model"),
+                generation: optionalText("generation"),
+                model_code: optionalText("model_code"),
+                body_code: optionalText("body_code"),
+                trim: optionalText("trim"),
+                engine_code: optionalText("engine_code"),
+                engine_description: optionalText("engine_description"),
+                engine_displacement_cc: optionalNumber("engine_displacement_cc"),
+                fuel_type: optionalText("fuel_type"),
+                power_kw: optionalNumber("power_kw"),
+                production_start_year: optionalNumber("production_start_year"),
+                production_end_year: optionalNumber("production_end_year"),
+              },
+            };
+        await api(
+          `/products/${props.product.id}/fitments?shop_id=${encodeURIComponent(props.shopId)}`,
+          props.token,
+          {
+            method: "POST",
+            body: JSON.stringify({
+              ...vehicle,
+              start_year: optionalNumber("fitment_start_year"),
+              end_year: optionalNumber("fitment_end_year"),
+              source_name: optionalText("source_name"),
+              source_application: optionalText("source_application"),
+              notes: optionalText("fitment_notes"),
+            }),
+          },
+        );
+        setSelectedVehicleId("");
+        setVehicleSearch("");
+        setRevision((value) => value + 1);
+        await props.onChanged();
+      }}>
+        <label>Find an existing vehicle variant
+          <input
+            value={vehicleSearch}
+            onChange={(event) => setVehicleSearch(event.target.value)}
+            placeholder="Search make, model, engine or code"
+          />
+        </label>
+        <label>Reuse existing variant <span className="optional-label">Or leave blank to create one</span>
+          <select value={selectedVehicleId} onChange={(event) => setSelectedVehicleId(event.target.value)}>
+            <option value="">Create a new vehicle variant</option>
+            {vehicles.map((vehicle) => <option value={vehicle.id} key={vehicle.id}>{vehicle.summary}</option>)}
+          </select>
+        </label>
+        {!selectedVehicleId && (
+          <div className="vehicle-spec-form">
+            <label>Make<input name="make" required maxLength={100} placeholder="Renault" /></label>
+            <label>Model<input name="model" required maxLength={120} placeholder="Clio" /></label>
+            <label>Generation<input name="generation" maxLength={100} placeholder="II" /></label>
+            <label>Model code<input name="model_code" maxLength={100} /></label>
+            <label>Body code<input name="body_code" maxLength={100} /></label>
+            <label>Trim<input name="trim" maxLength={120} /></label>
+            <label>Engine code<input name="engine_code" maxLength={120} /></label>
+            <label>Engine description<input name="engine_description" maxLength={200} placeholder="1.2 16V" /></label>
+            <label>Displacement (cc)<input name="engine_displacement_cc" type="number" min="0.1" step="0.1" /></label>
+            <label>Fuel type<input name="fuel_type" maxLength={50} placeholder="Petrol / diesel / hybrid" /></label>
+            <label>Power (kW)<input name="power_kw" type="number" min="0.01" step="0.01" /></label>
+            <label>Production from<input name="production_start_year" type="number" min="1886" max="2200" /></label>
+            <label>Production to<input name="production_end_year" type="number" min="1886" max="2200" /></label>
+          </div>
+        )}
+        <div className="vehicle-spec-form">
+          <label>Part fitment from<input name="fitment_start_year" type="number" min="1886" max="2200" /></label>
+          <label>Part fitment to<input name="fitment_end_year" type="number" min="1886" max="2200" /></label>
+          <label>Source catalogue<input name="source_name" maxLength={160} placeholder="Optional" /></label>
+        </div>
+        <label className="fitment-wide-field">Original application text<textarea name="source_application" rows={3} maxLength={1000} placeholder="Keep the source's full application wording and date notation." /></label>
+        <label className="fitment-wide-field">Internal notes<textarea name="fitment_notes" rows={2} /></label>
+      </FormShell>
+    </section>
   </div>;
 }
 
@@ -635,11 +870,11 @@ function EmptyState(props: { title: string; text: string }) {
   return <div className="empty-state"><div className="empty-icon">◌</div><strong>{props.title}</strong><p>{props.text}</p></div>;
 }
 
-function Modal(props: { title: string; onClose: () => void; children: ReactNode }) {
+function Modal(props: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
   return <div className="modal-backdrop" onMouseDown={(event) => {
     if (event.target === event.currentTarget) props.onClose();
   }}>
-    <section className="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <section className={`modal ${props.wide ? "modal-wide" : ""}`} role="dialog" aria-modal="true" aria-labelledby="modal-title">
       <div className="modal-heading"><h2 id="modal-title">{props.title}</h2><button className="icon-button" onClick={props.onClose} aria-label="Close dialog">×</button></div>
       {props.children}
     </section>

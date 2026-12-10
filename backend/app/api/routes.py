@@ -51,6 +51,7 @@ from app.models import (
     InventoryTransactionLine,
     Permission,
     Product,
+    ProductVehicleFitment,
     Role,
     RolePermission,
     Shop,
@@ -59,7 +60,9 @@ from app.models import (
     Unit,
     User,
     UserShopRole,
+    Vehicle,
 )
+from app.services.catalog import vehicle_summary
 from app.services.inventory import upsert_stock_balance_delta
 
 api_router = APIRouter()
@@ -288,6 +291,7 @@ def _product_read(
     product: Product,
     shop_id: UUID,
     stock_quantity: Decimal | None = None,
+    vehicle_summaries: list[str] | None = None,
 ) -> ProductRead:
     brand = session.get(Brand, product.brand_id) if product.brand_id else None
     unit = session.get(Unit, product.unit_id)
@@ -315,8 +319,39 @@ def _product_read(
                 StockBalance.product_id == product.id,
             )
         ),
+        vehicle_summaries=vehicle_summaries
+        if vehicle_summaries is not None
+        else _product_vehicle_summaries(session, product.organization_id, [product.id]).get(
+            product.id, []
+        ),
         created_at=product.created_at,
     )
+
+
+def _product_vehicle_summaries(
+    session: Session, organization_id: UUID, product_ids: list[UUID]
+) -> dict[UUID, list[str]]:
+    if not product_ids:
+        return {}
+    rows = session.execute(
+        select(ProductVehicleFitment.product_id, Vehicle)
+        .join(
+            Vehicle,
+            (Vehicle.id == ProductVehicleFitment.vehicle_id)
+            & (Vehicle.organization_id == ProductVehicleFitment.organization_id),
+        )
+        .where(
+            ProductVehicleFitment.organization_id == organization_id,
+            ProductVehicleFitment.product_id.in_(product_ids),
+            ProductVehicleFitment.is_active.is_(True),
+            Vehicle.is_active.is_(True),
+        )
+        .order_by(Vehicle.make, Vehicle.model, Vehicle.generation)
+    )
+    summaries: dict[UUID, list[str]] = {}
+    for product_id, vehicle in rows:
+        summaries.setdefault(product_id, []).append(vehicle_summary(vehicle))
+    return summaries
 
 
 @api_router.get("/products", response_model=ProductList)
@@ -357,7 +392,17 @@ def list_products(
             .offset(offset)
         )
     )
-    items = [_product_read(session, product, shop_id) for product in products]
+    product_ids = [product.id for product in products]
+    summaries = _product_vehicle_summaries(session, user.organization_id, product_ids)
+    items = [
+        _product_read(
+            session,
+            product,
+            shop_id,
+            vehicle_summaries=summaries.get(product.id, []),
+        )
+        for product in products
+    ]
     return ProductList(items=items, total=total, limit=limit, offset=offset)
 
 

@@ -60,6 +60,11 @@ and verify backup restoration and access controls.
 - Product pricing, margin calculator, brands/categories, product identifiers,
   third-party CRUD, and sale/purchase document draft/validation/cancellation are
   implemented and API-tested.
+- Reusable vehicle variants and product fitments are stored in organization-
+  scoped catalog tables. APIs and the product interface support searching and
+  reusing vehicle variants, capturing technical specifications/source text,
+  summarizing fitments on product rows, and archiving links. No catalog data is
+  seeded; later imports require source review and explicit validation.
 - Validation calculates rounded line/document totals, allocates sequential
   numbers, and posts ledger movements. Payment posting/reversal, stock alerts,
   stocktakes, estimated valuation, monthly management summaries, audit queries,

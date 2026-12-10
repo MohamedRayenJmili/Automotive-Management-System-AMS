@@ -8,8 +8,10 @@ from sqlalchemy import (
     ForeignKeyConstraint,
     Index,
     Numeric,
+    SmallInteger,
     String,
     UniqueConstraint,
+    and_,
     func,
 )
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
@@ -111,6 +113,104 @@ class ProductIdentifier(Base):
     created_at: Mapped[datetime] = mapped_column(nullable=False, default=utc_now)
 
 
+class Vehicle(Base):
+    __tablename__ = "vehicles"
+    __table_args__ = (
+        UniqueConstraint("organization_id", "id", name="uq_vehicles_org_id"),
+        ForeignKeyConstraint(
+            ["organization_id"],
+            ["core.organizations.id"],
+            ondelete="RESTRICT",
+        ),
+        CheckConstraint("trim(make) <> ''", name="vehicle_make_nonblank"),
+        CheckConstraint("trim(model) <> ''", name="vehicle_model_nonblank"),
+        CheckConstraint(
+            "engine_displacement_cc IS NULL OR engine_displacement_cc > 0",
+            name="vehicle_positive_displacement",
+        ),
+        CheckConstraint("power_kw IS NULL OR power_kw > 0", name="vehicle_positive_power"),
+        CheckConstraint(
+            "production_start_year IS NULL OR production_start_year BETWEEN 1886 AND 2200",
+            name="vehicle_production_start_year_range",
+        ),
+        CheckConstraint(
+            "production_end_year IS NULL OR production_end_year BETWEEN 1886 AND 2200",
+            name="vehicle_production_end_year_range",
+        ),
+        CheckConstraint(
+            "production_end_year IS NULL OR production_start_year IS NULL "
+            "OR production_end_year >= production_start_year",
+            name="vehicle_production_year_range",
+        ),
+        {"schema": "catalog"},
+    )
+
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True)
+    organization_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    make: Mapped[str] = mapped_column(String(100), nullable=False)
+    model: Mapped[str] = mapped_column(String(120), nullable=False)
+    generation: Mapped[str | None] = mapped_column(String(100))
+    model_code: Mapped[str | None] = mapped_column(String(100))
+    body_code: Mapped[str | None] = mapped_column(String(100))
+    trim: Mapped[str | None] = mapped_column(String(120))
+    engine_code: Mapped[str | None] = mapped_column(String(120))
+    engine_description: Mapped[str | None] = mapped_column(String(200))
+    engine_displacement_cc: Mapped[Decimal | None] = mapped_column(Numeric(8, 1))
+    fuel_type: Mapped[str | None] = mapped_column(String(50))
+    power_kw: Mapped[Decimal | None] = mapped_column(Numeric(8, 2))
+    production_start_year: Mapped[int | None] = mapped_column(SmallInteger)
+    production_end_year: Mapped[int | None] = mapped_column(SmallInteger)
+    notes: Mapped[str | None] = mapped_column(String)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = mapped_column(nullable=False, default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(nullable=False, default=utc_now, onupdate=utc_now)
+
+
+class ProductVehicleFitment(Base):
+    __tablename__ = "product_vehicle_fitments"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["organization_id", "product_id"],
+            ["catalog.products.organization_id", "catalog.products.id"],
+            ondelete="RESTRICT",
+        ),
+        ForeignKeyConstraint(
+            ["organization_id", "vehicle_id"],
+            ["catalog.vehicles.organization_id", "catalog.vehicles.id"],
+            ondelete="RESTRICT",
+        ),
+        UniqueConstraint(
+            "organization_id", "product_id", "vehicle_id", name="uq_fitment_product_vehicle"
+        ),
+        CheckConstraint(
+            "end_year IS NULL OR start_year IS NULL OR end_year >= start_year",
+            name="fitment_year_range",
+        ),
+        CheckConstraint(
+            "start_year IS NULL OR start_year BETWEEN 1886 AND 2200",
+            name="fitment_start_year_bounds",
+        ),
+        CheckConstraint(
+            "end_year IS NULL OR end_year BETWEEN 1886 AND 2200",
+            name="fitment_end_year_bounds",
+        ),
+        {"schema": "catalog"},
+    )
+
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True)
+    organization_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    product_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    vehicle_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    start_year: Mapped[int | None] = mapped_column(SmallInteger)
+    end_year: Mapped[int | None] = mapped_column(SmallInteger)
+    source_name: Mapped[str | None] = mapped_column(String(160))
+    source_application: Mapped[str | None] = mapped_column(String(1000))
+    notes: Mapped[str | None] = mapped_column(String)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = mapped_column(nullable=False, default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(nullable=False, default=utc_now, onupdate=utc_now)
+
+
 class CatalogImportJob(Base):
     __tablename__ = "catalog_import_jobs"
     __table_args__ = (
@@ -169,8 +269,12 @@ Index(
     ProductIdentifier.identifier_type,
     func.lower(func.trim(ProductIdentifier.identifier_value)),
     unique=True,
-    postgresql_where=ProductIdentifier.source_brand_id.is_(None),
-    sqlite_where=ProductIdentifier.source_brand_id.is_(None),
+    postgresql_where=and_(
+        ProductIdentifier.source_brand_id.is_(None), ProductIdentifier.identifier_type != "oem"
+    ),
+    sqlite_where=and_(
+        ProductIdentifier.source_brand_id.is_(None), ProductIdentifier.identifier_type != "oem"
+    ),
 )
 Index(
     "uq_product_identifier_with_source",
@@ -179,8 +283,41 @@ Index(
     ProductIdentifier.source_brand_id,
     func.lower(func.trim(ProductIdentifier.identifier_value)),
     unique=True,
-    postgresql_where=ProductIdentifier.source_brand_id.is_not(None),
-    sqlite_where=ProductIdentifier.source_brand_id.is_not(None),
+    postgresql_where=and_(
+        ProductIdentifier.source_brand_id.is_not(None), ProductIdentifier.identifier_type != "oem"
+    ),
+    sqlite_where=and_(
+        ProductIdentifier.source_brand_id.is_not(None), ProductIdentifier.identifier_type != "oem"
+    ),
+)
+Index(
+    "uq_oem_product_identifier_no_source",
+    ProductIdentifier.organization_id,
+    ProductIdentifier.product_id,
+    func.lower(func.trim(ProductIdentifier.identifier_value)),
+    unique=True,
+    postgresql_where=and_(
+        ProductIdentifier.identifier_type == "oem", ProductIdentifier.source_brand_id.is_(None)
+    ),
+    sqlite_where=and_(
+        ProductIdentifier.identifier_type == "oem", ProductIdentifier.source_brand_id.is_(None)
+    ),
+)
+Index(
+    "uq_oem_product_identifier_with_source",
+    ProductIdentifier.organization_id,
+    ProductIdentifier.product_id,
+    ProductIdentifier.source_brand_id,
+    func.lower(func.trim(ProductIdentifier.identifier_value)),
+    unique=True,
+    postgresql_where=and_(
+        ProductIdentifier.identifier_type == "oem",
+        ProductIdentifier.source_brand_id.is_not(None),
+    ),
+    sqlite_where=and_(
+        ProductIdentifier.identifier_type == "oem",
+        ProductIdentifier.source_brand_id.is_not(None),
+    ),
 )
 Index(
     "uq_product_primary_identifier",
@@ -190,4 +327,37 @@ Index(
     unique=True,
     postgresql_where=ProductIdentifier.is_primary.is_(True),
     sqlite_where=ProductIdentifier.is_primary.is_(True),
+)
+Index(
+    "uq_vehicles_org_identity",
+    Vehicle.organization_id,
+    func.lower(func.trim(Vehicle.make)),
+    func.lower(func.trim(Vehicle.model)),
+    func.lower(func.trim(func.coalesce(Vehicle.generation, ""))),
+    func.lower(func.trim(func.coalesce(Vehicle.model_code, ""))),
+    func.lower(func.trim(func.coalesce(Vehicle.body_code, ""))),
+    func.lower(func.trim(func.coalesce(Vehicle.trim, ""))),
+    func.lower(func.trim(func.coalesce(Vehicle.engine_code, ""))),
+    func.lower(func.trim(func.coalesce(Vehicle.fuel_type, ""))),
+    func.coalesce(Vehicle.engine_displacement_cc, 0),
+    func.coalesce(Vehicle.power_kw, 0),
+    unique=True,
+)
+Index(
+    "ix_vehicles_org_make_model",
+    Vehicle.organization_id,
+    func.lower(Vehicle.make),
+    func.lower(Vehicle.model),
+)
+Index(
+    "ix_fitments_org_product_active",
+    ProductVehicleFitment.organization_id,
+    ProductVehicleFitment.product_id,
+    ProductVehicleFitment.is_active,
+)
+Index(
+    "ix_fitments_org_vehicle_active",
+    ProductVehicleFitment.organization_id,
+    ProductVehicleFitment.vehicle_id,
+    ProductVehicleFitment.is_active,
 )

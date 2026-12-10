@@ -244,6 +244,138 @@ def test_routes_are_mounted_once_under_api():
     assert "/api/audit-logs" in paths
 
 
+def test_vehicle_catalog_fitments_and_compact_product_summary(inventory_client):
+    client, shop_id, unit_id = inventory_client
+    product = client.post(
+        f"/api/products?shop_id={shop_id}",
+        json={
+            "internal_reference": "ABSEL-TEST-1",
+            "designation": "Cabin filter",
+            "unit_id": str(unit_id),
+        },
+    )
+    assert product.status_code == 201
+    product_id = product.json()["id"]
+
+    fitment = client.post(
+        f"/api/products/{product_id}/fitments?shop_id={shop_id}",
+        json={
+            "vehicle": {
+                "make": "Renault",
+                "model": "Clio",
+                "generation": "II",
+                "model_code": "X65",
+                "body_code": "BB/CB",
+                "engine_code": "D4F",
+                "engine_description": "1.2 16V",
+                "engine_displacement_cc": "1149",
+                "fuel_type": "Petrol",
+                "power_kw": "55",
+                "production_start_year": 1998,
+                "production_end_year": 2012,
+            },
+            "start_year": 2001,
+            "end_year": 2009,
+            "source_name": "Test catalogue",
+            "source_application": "RENAULT CLIO II (BB, CB) 1.2 16V 06/01->",
+        },
+    )
+    assert fitment.status_code == 201, fitment.text
+    data = fitment.json()
+    assert data["vehicle"]["summary"] == "Renault Clio II 1.2 16V"
+    assert data["vehicle"]["body_code"] == "BB/CB"
+    assert data["vehicle"]["engine_code"] == "D4F"
+    assert data["source_application"].endswith("06/01->")
+
+    product_list = client.get(f"/api/products?shop_id={shop_id}")
+    assert product_list.status_code == 200
+    assert product_list.json()["items"][0]["vehicle_summaries"] == ["Renault Clio II 1.2 16V"]
+
+    vehicle_list = client.get(f"/api/vehicles?shop_id={shop_id}&search=D4F")
+    assert vehicle_list.status_code == 200
+    assert len(vehicle_list.json()) == 1
+    assert vehicle_list.json()[0]["production_start_year"] == 1998
+
+    second_product = client.post(
+        f"/api/products?shop_id={shop_id}",
+        json={
+            "internal_reference": "ABSEL-TEST-2",
+            "designation": "Air filter",
+            "unit_id": str(unit_id),
+        },
+    )
+    assert second_product.status_code == 201
+    reused_variant = client.post(
+        f"/api/products/{second_product.json()['id']}/fitments?shop_id={shop_id}",
+        json={"vehicle_id": data["vehicle"]["id"]},
+    )
+    assert reused_variant.status_code == 201
+
+    duplicate_vehicle = client.post(
+        f"/api/vehicles?shop_id={shop_id}",
+        json={
+            "make": "RENAULT",
+            "model": "Clio",
+            "generation": "II",
+            "model_code": "X65",
+            "body_code": "BB/CB",
+            "engine_code": "D4F",
+            "engine_description": "1.2 16V",
+            "engine_displacement_cc": "1149",
+            "fuel_type": "Petrol",
+            "power_kw": "55",
+            "production_start_year": 1998,
+            "production_end_year": 2012,
+        },
+    )
+    assert duplicate_vehicle.status_code == 409
+
+    invalid_vehicle = client.post(
+        f"/api/vehicles?shop_id={shop_id}",
+        json={
+            "make": "Renault",
+            "model": "Clio",
+            "production_start_year": 2012,
+            "production_end_year": 2011,
+        },
+    )
+    assert invalid_vehicle.status_code == 422
+
+    duplicate = client.post(
+        f"/api/products/{product_id}/fitments?shop_id={shop_id}",
+        json={"vehicle_id": data["vehicle"]["id"]},
+    )
+    assert duplicate.status_code == 409
+
+    invalid_range = client.post(
+        f"/api/products/{product_id}/fitments?shop_id={shop_id}",
+        json={
+            "vehicle_id": data["vehicle"]["id"],
+            "start_year": 2010,
+            "end_year": 2009,
+        },
+    )
+    assert invalid_range.status_code == 422
+
+    archived = client.patch(
+        f"/api/products/{product_id}/fitments/{data['id']}?shop_id={shop_id}",
+        json={"is_active": False},
+    )
+    assert archived.status_code == 200
+    assert archived.json()["is_active"] is False
+    assert client.get(f"/api/products/{product_id}/fitments?shop_id={shop_id}").json() == []
+    assert (
+        client.get(f"/api/products?shop_id={shop_id}").json()["items"][0]["vehicle_summaries"] == []
+    )
+    restored = client.post(
+        f"/api/products/{product_id}/fitments?shop_id={shop_id}",
+        json={"vehicle_id": data["vehicle"]["id"]},
+    )
+    assert restored.status_code == 201
+    assert restored.json()["id"] == data["id"]
+    assert restored.json()["is_active"] is True
+
+
 def test_login_rejects_incorrect_password(inventory_client):
     client, _, _ = inventory_client
     response = client.post(
@@ -370,6 +502,12 @@ def test_catalog_brands_categories_identifiers_and_margin_price_calculator(inven
     assert (
         len(client.get(f"/api/products/{product['id']}/identifiers?shop_id={shop_id}").json()) == 1
     )
+    second_product = _create_product(client, shop_id, unit_id, reference="PART-002")
+    shared_oem_identifier = client.post(
+        f"/api/products/{second_product['id']}/identifiers?shop_id={shop_id}",
+        json={**identifier_payload, "product_id": second_product["id"], "is_primary": False},
+    )
+    assert shared_oem_identifier.status_code == 201, shared_oem_identifier.text
 
     calculation = client.post(
         "/api/pricing/calculate",

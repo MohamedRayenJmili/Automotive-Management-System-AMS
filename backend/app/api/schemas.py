@@ -110,6 +110,7 @@ class ProductRead(BaseModel):
     notes: str | None
     is_active: bool
     stock_quantity: Decimal = Decimal("0")
+    vehicle_summaries: list[str] = Field(default_factory=list)
     created_at: datetime
 
 
@@ -288,6 +289,197 @@ class ProductIdentifierRead(BaseModel):
     identifier_value: str
     source_brand_id: UUID | None
     is_primary: bool
+
+
+class VehicleCreate(BaseModel):
+    make: str = Field(min_length=1, max_length=100)
+    model: str = Field(min_length=1, max_length=120)
+    generation: str | None = Field(default=None, max_length=100)
+    model_code: str | None = Field(default=None, max_length=100)
+    body_code: str | None = Field(default=None, max_length=100)
+    trim: str | None = Field(default=None, max_length=120)
+    engine_code: str | None = Field(default=None, max_length=120)
+    engine_description: str | None = Field(default=None, max_length=200)
+    engine_displacement_cc: Decimal | None = Field(
+        default=None, gt=0, max_digits=8, decimal_places=1
+    )
+    fuel_type: str | None = Field(default=None, max_length=50)
+    power_kw: Decimal | None = Field(default=None, gt=0, max_digits=8, decimal_places=2)
+    production_start_year: int | None = Field(default=None, ge=1886, le=2200)
+    production_end_year: int | None = Field(default=None, ge=1886, le=2200)
+    notes: str | None = None
+
+    @field_validator("make", "model")
+    @classmethod
+    def normalize_required_vehicle_text(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("This field must not be blank.")
+        return normalized
+
+    @field_validator(
+        "generation",
+        "model_code",
+        "body_code",
+        "trim",
+        "engine_code",
+        "engine_description",
+        "fuel_type",
+        "notes",
+    )
+    @classmethod
+    def normalize_optional_vehicle_text(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalized = value.strip()
+        return normalized or None
+
+    @model_validator(mode="after")
+    def validate_production_years(self):
+        if (
+            self.production_start_year is not None
+            and self.production_end_year is not None
+            and self.production_end_year < self.production_start_year
+        ):
+            raise ValueError("production_end_year must not precede production_start_year.")
+        return self
+
+
+class VehicleUpdate(BaseModel):
+    make: str | None = Field(default=None, min_length=1, max_length=100)
+    model: str | None = Field(default=None, min_length=1, max_length=120)
+    generation: str | None = Field(default=None, max_length=100)
+    model_code: str | None = Field(default=None, max_length=100)
+    body_code: str | None = Field(default=None, max_length=100)
+    trim: str | None = Field(default=None, max_length=120)
+    engine_code: str | None = Field(default=None, max_length=120)
+    engine_description: str | None = Field(default=None, max_length=200)
+    engine_displacement_cc: Decimal | None = Field(
+        default=None, gt=0, max_digits=8, decimal_places=1
+    )
+    fuel_type: str | None = Field(default=None, max_length=50)
+    power_kw: Decimal | None = Field(default=None, gt=0, max_digits=8, decimal_places=2)
+    production_start_year: int | None = Field(default=None, ge=1886, le=2200)
+    production_end_year: int | None = Field(default=None, ge=1886, le=2200)
+    notes: str | None = None
+    is_active: bool | None = None
+
+    @field_validator("make", "model")
+    @classmethod
+    def require_update_vehicle_identity_text(cls, value: str | None) -> str:
+        if value is None or not value.strip():
+            raise ValueError("This field must not be blank.")
+        return value.strip()
+
+    @field_validator(
+        "generation",
+        "model_code",
+        "body_code",
+        "trim",
+        "engine_code",
+        "engine_description",
+        "fuel_type",
+        "notes",
+    )
+    @classmethod
+    def normalize_vehicle_update_text(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalized = value.strip()
+        return normalized or None
+
+    @model_validator(mode="after")
+    def reject_null_identity_and_invalid_year_order(self):
+        if ("make" in self.model_fields_set and self.make is None) or (
+            "model" in self.model_fields_set and self.model is None
+        ):
+            raise ValueError("Vehicle make and model cannot be cleared.")
+        if (
+            self.production_start_year is not None
+            and self.production_end_year is not None
+            and self.production_end_year < self.production_start_year
+        ):
+            raise ValueError("production_end_year must not precede production_start_year.")
+        return self
+
+
+class VehicleRead(BaseModel):
+    id: UUID
+    make: str
+    model: str
+    generation: str | None
+    model_code: str | None
+    body_code: str | None
+    trim: str | None
+    engine_code: str | None
+    engine_description: str | None
+    engine_displacement_cc: Decimal | None
+    fuel_type: str | None
+    power_kw: Decimal | None
+    production_start_year: int | None
+    production_end_year: int | None
+    notes: str | None
+    is_active: bool
+    summary: str
+
+
+class ProductFitmentCreate(BaseModel):
+    vehicle_id: UUID | None = None
+    vehicle: VehicleCreate | None = None
+    start_year: int | None = Field(default=None, ge=1886, le=2200)
+    end_year: int | None = Field(default=None, ge=1886, le=2200)
+    source_name: str | None = Field(default=None, max_length=160)
+    source_application: str | None = Field(default=None, max_length=1000)
+    notes: str | None = None
+
+    @field_validator("source_name", "source_application", "notes")
+    @classmethod
+    def normalize_fitment_text(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalized = value.strip()
+        return normalized or None
+
+    @model_validator(mode="after")
+    def validate_fitment_vehicle_and_years(self):
+        if (self.vehicle_id is None) == (self.vehicle is None):
+            raise ValueError("Provide either vehicle_id or a new vehicle, but not both.")
+        if (
+            self.start_year is not None
+            and self.end_year is not None
+            and self.end_year < self.start_year
+        ):
+            raise ValueError("end_year must not precede start_year.")
+        return self
+
+
+class ProductFitmentUpdate(BaseModel):
+    start_year: int | None = Field(default=None, ge=1886, le=2200)
+    end_year: int | None = Field(default=None, ge=1886, le=2200)
+    source_name: str | None = Field(default=None, max_length=160)
+    source_application: str | None = Field(default=None, max_length=1000)
+    notes: str | None = None
+    is_active: bool | None = None
+
+    @field_validator("source_name", "source_application", "notes")
+    @classmethod
+    def normalize_fitment_update_text(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalized = value.strip()
+        return normalized or None
+
+
+class ProductFitmentRead(BaseModel):
+    id: UUID
+    product_id: UUID
+    vehicle: VehicleRead
+    start_year: int | None
+    end_year: int | None
+    source_name: str | None
+    source_application: str | None
+    notes: str | None
+    is_active: bool
 
 
 class PriceCalculationRequest(BaseModel):

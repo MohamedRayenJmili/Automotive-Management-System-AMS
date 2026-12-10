@@ -1,10 +1,10 @@
-# AMS Database Design Proposal
+# AMS Database Design
 
-**Status:** Phase 1 proposal — not approved for implementation  
-**Scope:** V1 inventory foundation only  
+**Status:** Baseline design with implemented, versioned extensions
+**Scope:** Inventory foundation and catalog extensions
 **Database target:** PostgreSQL (major version to be selected before Phase 2)
 
-This document is a proposal based on the AMS specification supplied for this task. It is not an assertion that the existing application or database has been inspected. The repository's tracked-file listing did not include a Python application or SQLite database, and repository document reads were unavailable during this pass. Existing workflows and data therefore remain to be inspected before migration mapping or schema approval.
+This document records the original database design and its business constraints. The repository now contains the FastAPI application and versioned Alembic schema. Vehicle specifications and product fitments were added as an empty catalog extension in migration `0007_vehicle_fitments`; see Section 5.2. No external fitment dataset is seeded by that migration.
 
 ## 1. Decision status
 
@@ -16,7 +16,7 @@ This document is a proposal based on the AMS specification supplied for this tas
 - Stock changes must be traceable, transactional, and attributable.
 - Posted inventory history must not be silently edited or deleted.
 - One organization may own multiple shops; the design must not preclude that model.
-- V1 excludes purchasing, suppliers, sales, customers, accounting, vehicle compatibility, and distributed synchronization.
+- The initial inventory foundation did not include vehicle compatibility. Vehicle compatibility was added later as a catalog extension; distributed synchronization remains out of scope.
 - No migration may modify the source SQLite database; migration must be repeatable and report unmapped records.
 
 ### Proposed design decisions in this document
@@ -27,7 +27,7 @@ This document is a proposal based on the AMS specification supplied for this tas
 - Use a movement ledger as the source for reconciliation and balances as a transactionally maintained operational projection.
 - Store inventory quantities as `NUMERIC(18,3)` initially. This precision is provisional and requires owner approval.
 - Treat units as shared reference data seeded by migrations; prohibit unit deletion or code changes after use.
-- Permit identifier values to repeat across different identifier types or source brands, but prevent duplicates within the same organization/type/source-brand scope.
+- Permit OEM references to identify multiple products while preventing duplicate OEM rows on the same product/source-brand; keep other identifier types unique within organization/type/source-brand scope.
 - Record quantities on transaction lines as positive magnitudes; direction is expressed by the source and destination locations.
 
 ### Decisions requiring owner approval
@@ -36,12 +36,12 @@ See [Section 10](#10-open-business-and-architecture-decisions). In particular, n
 
 ## 2. Scope and schema boundaries
 
-The database contains only the V1 foundation. Tables for suppliers, purchasing, customers, sales, invoices, payments, vehicles, synchronization, and external catalog integrations are intentionally excluded.
+The initial V1 foundation centered on inventory. The current schema also includes Phase 4 commerce and the vehicle-fitment catalog extension. Distributed synchronization and external catalog integrations remain out of scope.
 
 | PostgreSQL schema | Responsibility |
 |---|---|
 | `core` | Organizations, shops, users, role and permission assignments |
-| `catalog` | Organization-scoped products, brands, categories, identifiers, and shared units |
+| `catalog` | Organization-scoped products, brands, categories, identifiers, vehicle variants, product fitments, and shared units |
 | `inventory` | Locations, balances, transaction ledger, and stocktaking |
 | `system` | Audit events and scoped application settings |
 
@@ -80,6 +80,9 @@ erDiagram
     UNITS ||--o{ PRODUCTS : measures
     PRODUCTS ||--o{ PRODUCT_IDENTIFIERS : identified_by
     BRANDS o|--o{ PRODUCT_IDENTIFIERS : identifier_source
+    ORGANIZATIONS ||--o{ VEHICLES : catalogs
+    PRODUCTS ||--o{ PRODUCT_VEHICLE_FITMENTS : fits
+    VEHICLES ||--o{ PRODUCT_VEHICLE_FITMENTS : matched_by
 
     SHOPS ||--o{ STORAGE_LOCATIONS : contains
     STORAGE_LOCATIONS o|--o{ STORAGE_LOCATIONS : parent_of
@@ -269,9 +272,33 @@ Declare `UNIQUE (organization_id, id)` for composite ownership FKs. No `quantity
 | `is_primary` | `BOOLEAN` | Required, default `FALSE` |
 | `created_at` | `TIMESTAMPTZ` | Required |
 
-The product's `internal_reference` is its internal identifier and is stored only on `catalog.products`; do not duplicate it in this table. Prevent duplicates across products using unique indexes on `(organization_id, identifier_type, lower(btrim(identifier_value)))` when `source_brand_id IS NULL`, and `(organization_id, identifier_type, source_brand_id, lower(btrim(identifier_value)))` when non-null. Add a partial unique index allowing at most one primary identifier per product/type. Index `product_id` for product detail lookups. Clarify supplier-reference lifecycle before using this type in V1; the table does not add a supplier module.
+The product's `internal_reference` is its internal identifier and is stored only on `catalog.products`; do not duplicate it in this table. For non-OEM types, prevent duplicates across products using unique indexes on `(organization_id, identifier_type, lower(btrim(identifier_value)))` when `source_brand_id IS NULL`, and `(organization_id, identifier_type, source_brand_id, lower(btrim(identifier_value)))` when non-null. OEM references may legitimately identify more than one product, so scope their unique indexes to `(organization_id, product_id, lower(btrim(identifier_value)))`, including the source-brand ID when present. Add a partial unique index allowing at most one primary identifier per product/type. Index `product_id` for product detail lookups. Clarify supplier-reference lifecycle before using this type in V1; the table does not add a supplier module.
 
-The uniqueness scope and whether an identifier can legitimately identify multiple products are owner decisions; this proposal chooses organization/type/source-brand uniqueness to avoid imposing unsupported global uniqueness.
+The identifier policy distinguishes OEM references, which may be shared across products, from other identifier types. The distinction is implemented by migration `0007_vehicle_fitments`.
+
+#### `catalog.vehicles` and `catalog.product_vehicle_fitments` (implemented in migration 0007)
+
+`catalog.vehicles` is an organization-scoped reusable vehicle-variant list. Its
+fields capture make and model, generation/model/body codes, trim, engine code
+and description, displacement, fuel type, power, and production-year range.
+Case-insensitive identity uniqueness covers the normalized make/model and
+variant/engine fields, with nullable values treated consistently. These fields
+allow a compact list label such as “Renault Clio II 1.2 L” while retaining the
+technical attributes for the detail view.
+
+`catalog.product_vehicle_fitments` links an organization-owned product to one
+reusable vehicle variant. It records an optional fitment-year range separately
+from the vehicle's production years, optional source name, the original source
+application text, internal notes, and an active/archive flag. Organization-
+scoped composite foreign keys prevent cross-organization links. A product can
+have one fitment row per vehicle variant; archive a row rather than deleting
+it. The original source wording is retained as entered; it is not automatically
+parsed or asserted to be authoritative.
+
+The migration creates only empty tables and indexes. It does not import the
+ABSEL workbook, create vehicle/product rows, infer engine specifications, or
+grant rights to use third-party catalog data. Later imports should be previewed
+and reconciled before insertion.
 
 ### 5.3 `inventory` schema
 
@@ -475,7 +502,9 @@ Constraints and indexes listed in each table section are required proposal items
 | `core.roles` | Unique `(organization_id, lower(name))` | Avoid duplicate role labels |
 | `catalog.products` | Unique `(organization_id, lower(internal_reference))`; indexes on `(organization_id, lower(designation))`, `(organization_id, brand_id)`, `(organization_id, category_id)` as query plans justify | Reference and common filters |
 | `catalog.categories` | Index `(organization_id, parent_category_id)` | Hierarchy traversal |
-| `catalog.product_identifiers` | Two partial uniqueness indexes by identifier/source-brand scope; index `(product_id)` | Exact lookup without false global uniqueness |
+| `catalog.product_identifiers` | Partial uniqueness indexes: non-OEM by organization/type/source brand; OEM by organization/product/source brand; one primary per product/type | Preserve OEM cross-references while preventing duplicates on a product |
+| `catalog.vehicles` | Unique normalized organization/vehicle-variant identity; index `(organization_id, lower(make), lower(model))` | Reuse variants and search makes/models |
+| `catalog.product_vehicle_fitments` | Unique `(organization_id, product_id, vehicle_id)`; indexes by product and vehicle with active state | Prevent duplicate links and support product/vehicle detail lookups |
 | `inventory.storage_locations` | Unique `(shop_id, lower(location_code))`; index `(shop_id, parent_location_id)` | Location lookup and hierarchy |
 | `inventory.stock_balances` | PK `(shop_id, product_id, storage_location_id)`; secondary `(shop_id, product_id)` | Exact location and product/shop stock queries |
 | `inventory.inventory_transactions` | Partial unique `(shop_id, lower(reference_number))`; index `(shop_id, transaction_date DESC, id)`; index `(organization_id, created_by)` | Reference uniqueness, history, user trace |
@@ -505,7 +534,7 @@ These are not to be silently decided by implementation.
 1. **Negative stock:** The first prototype rejects operations below zero, matching the prior repository's documented behavior. Confirm whether this remains the long-term rule and whether any permissioned override should ever exist.
 2. **Fractional quantities:** Which units allow fractions, at what precision, and are conversions needed? Confirm or replace `NUMERIC(18,3)` and `units.decimal_places`.
 3. **Product ownership:** Is a product catalog shared across all shops of one organization, or can each shop maintain a separate catalog? Are catalogs shared across separate organizations ever needed?
-4. **Identifier uniqueness:** Can an OEM/aftermarket/barcode identifier map to multiple products? Is `source_brand_id` sufficient namespace context? Are supplier references needed in V1 despite no supplier module?
+4. **Identifier uniqueness:** OEM references may map to multiple products in the implemented schema. Confirm whether aftermarket/barcode values also need many-to-many behavior, whether `source_brand_id` is sufficient namespace context, and whether supplier references are needed despite no supplier module.
 5. **Internal references:** Are they case-insensitive and unique per organization? Can they change after movement history exists?
 6. **Brand/category scope:** Should they be organization-specific, globally shared, or imported from a future canonical catalog?
 7. **Units and conversion:** May a product change its stock unit? Are package/box conversions required, or is one fixed base unit sufficient for V1?
@@ -568,4 +597,7 @@ SQLite is not an acceptable substitute for PostgreSQL tests of row locking, `NUM
 
 ### Approval gate
 
-This proposal is ready for owner review, not Phase 2 implementation. Phase 2 should start only after the owner reviews this document, resolves or explicitly defers the blocking business decisions, and approves the schema and transaction semantics. Existing SQLite inspection and migration mapping remain a separate required activity before Phase 3.
+This baseline design is extended by the versioned schema in `backend/alembic`.
+The vehicle-fitment extension is implemented by `0007_vehicle_fitments`.
+Existing SQLite inspection and migration mapping remain a separate required
+activity before Phase 3.

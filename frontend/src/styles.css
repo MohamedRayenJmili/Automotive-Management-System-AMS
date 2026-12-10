@@ -154,6 +154,7 @@ td strong { color: #25342b; font-size: 10px; font-weight: 700; }
 .error-message { margin: 0; color: #a53d33; background: #fff1ef; border-radius: 6px; padding: 8px 10px; font-size: 10px; }
 .modal-backdrop { position: fixed; inset: 0; z-index: 5; display: grid; place-items: center; padding: 20px; background: #17241f72; backdrop-filter: blur(2px); }
 .modal { width: min(100%, 440px); max-height: min(90vh, 750px); overflow-y: auto; background: white; border-radius: 13px; padding: 20px; box-shadow: 0 20px 60px #0f1f1760; }
+.modal-wide { width: min(100%, 780px); }
 .modal-heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: 17px; }
 .modal-heading h2 { margin: 0; font: 700 15px "Segoe UI", Arial, sans-serif; }
 .modal-form { gap: 13px; }
@@ -216,6 +217,29 @@ td strong { color: #25342b; font-size: 10px; font-weight: 700; }
 .product-placement { display: block; margin: 2px 0; color: #607066; font-size: 9px; white-space: nowrap; }
 .product-row-actions { display: flex; justify-content: flex-end; gap: 5px; }
 .price-suggestion { grid-column: 1 / -1; margin: -2px 0 0; color: #4c6c56; }
+.fitment-manager { display: grid; gap: 18px; }
+.fitment-manager > .muted { margin: 0; line-height: 1.5; }
+.fitment-list, .fitment-create { display: grid; gap: 11px; }
+.fitment-list h3, .fitment-create h3 { margin: 0; color: #34443a; font-size: 12px; }
+.fitment-card { display: grid; gap: 8px; padding: 12px; border: 1px solid #e8ede8; border-radius: 8px; background: #fcfdfc; }
+.fitment-card-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.fitment-card-heading > strong { color: #2c3b32; font-size: 11px; }
+.fitment-card-heading .text-button { padding: 3px; color: #9b5147; }
+.fitment-specs { display: flex; flex-wrap: wrap; gap: 6px; }
+.fitment-specs span { padding: 4px 6px; border-radius: 5px; background: #f0f4f1; color: #65746b; font-size: 9px; }
+.fitment-source { margin: 0; padding: 8px 10px; border-left: 2px solid #9abda4; background: #f7faf7; color: #68766f; font-size: 10px; line-height: 1.5; white-space: pre-wrap; }
+.fitment-card > small { color: #89958d; font-size: 9px; }
+.fitment-create { padding-top: 15px; border-top: 1px solid var(--line); }
+.fitment-create .form-stack { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+.fitment-create .form-stack > label:first-child,
+.fitment-create .form-stack > label:nth-child(2),
+.fitment-create .form-stack > .fitment-wide-field,
+.fitment-create .form-stack > .button,
+.fitment-create .form-stack > .error-message,
+.vehicle-spec-form { grid-column: 1 / -1; }
+.vehicle-spec-form { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.fitment-create .optional-label { margin-top: 0; }
+.fitment-summary { color: #4d785a; }
 
 @media (max-width: 1050px) {
   .sidebar { width: 210px; }

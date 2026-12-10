@@ -19,6 +19,39 @@ export type Product = {
   sale_price: string | null;
   purchase_price: string | null;
   stock_quantity: string;
+  vehicle_summaries: string[];
+  is_active: boolean;
+};
+
+export type Vehicle = {
+  id: string;
+  make: string;
+  model: string;
+  generation: string | null;
+  model_code: string | null;
+  body_code: string | null;
+  trim: string | null;
+  engine_code: string | null;
+  engine_description: string | null;
+  engine_displacement_cc: string | null;
+  fuel_type: string | null;
+  power_kw: string | null;
+  production_start_year: number | null;
+  production_end_year: number | null;
+  notes: string | null;
+  is_active: boolean;
+  summary: string;
+};
+
+export type ProductFitment = {
+  id: string;
+  product_id: string;
+  vehicle: Vehicle;
+  start_year: number | null;
+  end_year: number | null;
+  source_name: string | null;
+  source_application: string | null;
+  notes: string | null;
   is_active: boolean;
 };
 

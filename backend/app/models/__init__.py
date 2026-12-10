@@ -1,5 +1,14 @@
 from app.models.base import Base
-from app.models.catalog import Brand, CatalogImportJob, Category, Product, ProductIdentifier, Unit
+from app.models.catalog import (
+    Brand,
+    CatalogImportJob,
+    Category,
+    Product,
+    ProductIdentifier,
+    ProductVehicleFitment,
+    Unit,
+    Vehicle,
+)
 from app.models.commerce import (
     BusinessDocument,
     BusinessDocumentLine,
@@ -42,6 +51,7 @@ __all__ = [
     "Permission",
     "Product",
     "ProductIdentifier",
+    "ProductVehicleFitment",
     "Role",
     "RolePermission",
     "Shop",
@@ -54,4 +64,5 @@ __all__ = [
     "Unit",
     "User",
     "UserShopRole",
+    "Vehicle",
 ]

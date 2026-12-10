@@ -66,7 +66,7 @@ Defined in `backend/app/models/`:
 
 - **Users & roles** — clerk / owner / admin, active flag, JWT auth.
 - **Societe & settings** — company info, tax IDs, TVA regime, stamp duty, numbering counters.
-- **Catalogue** — products (reference/OEM, brand, category, prices, VAT, barcode, location, stock thresholds), brands, categories.
+- **Catalogue** — products (reference/OEM, brand, category, prices, VAT, barcode, location, stock thresholds), brands, categories, reusable vehicle variants, and product-vehicle fitments. Fitments retain technical variant details and source application text; they are not preloaded from a third-party catalog.
 - **Tiers** — one table for customers/suppliers (`client` / `fournisseur` / `les_deux`) with contact and tax identifiers.
 - **Documents** — sales/purchases/returns/inventory documents + lines: type, sequential number, regime, dates, discounts, VAT/totals, payment state, lifecycle (brouillon → validé → annulé).
 - **Stock & finance** — stock movements, payments, monthly declarations, audit log.
