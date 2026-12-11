@@ -20,6 +20,7 @@ type CartLine = {
   unitPrice: string;
   taxRate: string;
   locationId: string;
+  usesCatalogPrice: boolean;
 };
 type ProfitSafety = {
   maxDiscountPercent: number;
@@ -59,6 +60,12 @@ function roundMoney(value: number) {
 
 function money(value: number) {
   return `${moneyFormat.format(value)} TND`;
+}
+
+function catalogPrice(product: Product, taxMode: TaxMode) {
+  return taxMode === "non_assujetti"
+    ? product.sale_price_ttc ?? product.sale_price ?? ""
+    : product.sale_price ?? "";
 }
 
 function profitSafety(
@@ -275,18 +282,40 @@ export function SalesWorkspace(props: {
       {
         productId: product.id,
         quantity: "1",
-        unitPrice: product.sale_price ?? "",
-        taxRate: "0",
+        unitPrice: catalogPrice(product, taxMode),
+        taxRate: product.sale_tax_rate ?? "19",
         locationId: location,
+        usesCatalogPrice: true,
       },
     ]);
   }
 
-  function updateLine(productId: string, field: keyof CartLine, value: string) {
+  function updateLine(
+    productId: string,
+    field: Exclude<keyof CartLine, "usesCatalogPrice">,
+    value: string,
+  ) {
     setCart((current) =>
       current.map((line) =>
-        line.productId === productId ? { ...line, [field]: value } : line,
+        line.productId === productId
+          ? {
+              ...line,
+              [field]: value,
+              ...(field === "unitPrice" ? { usesCatalogPrice: false } : {}),
+            }
+          : line,
       ),
+    );
+  }
+
+  function changeTaxMode(nextMode: TaxMode) {
+    setTaxMode(nextMode);
+    setCart((current) =>
+      current.map((line) => {
+        if (!line.usesCatalogPrice) return line;
+        const product = props.products.find((item) => item.id === line.productId);
+        return product ? { ...line, unitPrice: catalogPrice(product, nextMode) } : line;
+      }),
     );
   }
 
@@ -502,6 +531,7 @@ export function SalesWorkspace(props: {
         unitPrice: line.unit_price,
         taxRate: line.tax_rate,
         locationId: line.source_location_id ?? "",
+        usesCatalogPrice: false,
       })),
     );
     setDraftIds((current) => ({ ...current, [documentKind]: document.id }));
@@ -575,9 +605,9 @@ export function SalesWorkspace(props: {
                           ? "No stock recorded"
                           : `${quantityFormat.format(available)} ${product.unit_code ?? ""} available`}
                         {" · "}
-                        {product.sale_price === null
+                        {catalogPrice(product, taxMode) === ""
                           ? "Price required"
-                          : `${money(Number(product.sale_price))} default`}
+                          : `${money(Number(catalogPrice(product, taxMode)))} ${taxMode === "assujetti" ? "HT" : "TTC"} default`}
                         {" · "}
                         {product.purchase_price === null
                           ? "Purchase cost missing"
@@ -588,7 +618,8 @@ export function SalesWorkspace(props: {
                       className="button button-outline button-small"
                       type="button"
                       onClick={() => addProduct(product)}
-                      disabled={busy || (kind === "sale" && outOfStock) || props.locations.length === 0}
+                      disabled={busy}
+                      aria-label={`Add ${product.internal_reference} to ${kind === "sale" ? "invoice" : "quote"}`}
                     >
                       Add
                     </button>
@@ -668,7 +699,7 @@ export function SalesWorkspace(props: {
                   type="radio"
                   name="tax-mode"
                   checked={taxMode === "assujetti"}
-                  onChange={() => setTaxMode("assujetti")}
+                  onChange={() => changeTaxMode("assujetti")}
                 />
                 Assujetti — prices entered HT
               </label>
@@ -677,7 +708,7 @@ export function SalesWorkspace(props: {
                   type="radio"
                   name="tax-mode"
                   checked={taxMode === "non_assujetti"}
-                  onChange={() => setTaxMode("non_assujetti")}
+                  onChange={() => changeTaxMode("non_assujetti")}
                 />
                 Non assujetti — prices entered TTC
               </label>

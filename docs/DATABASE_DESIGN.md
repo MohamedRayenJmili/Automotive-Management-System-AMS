@@ -253,11 +253,15 @@ Unique category name per parent (with separate partial unique indexes for root a
 | `unit_id` | `UUID` | Required FK to `catalog.units` |
 | `description` | `TEXT` | Optional |
 | `minimum_stock` | `NUMERIC(18,3)` | Optional; if present, `>= 0` |
+| `purchase_price` | `NUMERIC(18,3)` | Optional purchase cost |
+| `sale_price` | `NUMERIC(18,3)` | Optional sale price HT |
+| `sale_price_ttc` | `NUMERIC(18,3)` | Optional corresponding sale price TTC |
+| `sale_tax_rate` | `NUMERIC(5,2)` | Optional TVA rate used to calculate/display the TTC price |
 | `notes` | `TEXT` | Optional |
 | `is_active` | `BOOLEAN` | Required, default `TRUE` |
 | `created_at`, `updated_at` | `TIMESTAMPTZ` | Required |
 
-Declare `UNIQUE (organization_id, id)` for composite ownership FKs. No `quantity` or other editable current-stock field. Do not hard-delete a product referenced by a balance or ledger line. Product unit must not change after movements exist unless a reviewed conversion/history migration is designed.
+Enter catalog sale prices as HT. Calculate and retain the corresponding TTC price using the product's explicit TVA rate. Use `sale_price` for assujetti documents and `sale_price_ttc` for non-assujetti documents; existing products without `sale_price_ttc` fall back to `sale_price`. Keep both prices and the rate optional; constrain prices to non-negative values and the rate to 0–100. Declare `UNIQUE (organization_id, id)` for composite ownership FKs. No `quantity` or other editable current-stock field. Do not hard-delete a product referenced by a balance or ledger line. Product unit must not change after movements exist unless a reviewed conversion/history migration is designed.
 
 #### `catalog.product_identifiers`
 

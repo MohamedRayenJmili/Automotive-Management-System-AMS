@@ -5,6 +5,9 @@ AMS is a local-first automotive spare-parts management application. The current
 prototype includes authenticated inventory operations and Phase 4 shop-workflow
 APIs for catalog data, customers/suppliers, sales and purchases, payments,
 stocktakes, import preview/history, reports, audit logs, and optional PDF output.
+The browser prototype includes inventory and product editing plus a sales/quotes
+workspace with customer details, tax mode, discounts, invoice validation, PDF
+download, and reprints.
 
 ## Run locally (Windows + PowerShell)
 
@@ -50,17 +53,29 @@ npm.cmd run build
 ```
 
 The API tests cover permissions, catalog imports, document totals and numbering,
-stock effects, payments, stocktakes, reports, and authorization. The current
-web screens still focus on inventory; use the local API docs at
-`http://127.0.0.1:8000/api/docs` to exercise the Phase 4 workflows.
+stock effects, payments, stocktakes, reports, and authorization. The browser
+supports inventory/product maintenance and sales/quotes; use the local API docs
+at `http://127.0.0.1:8000/api/docs` for the other Phase 4 workflows.
 Administrators can create staff accounts from the User accounts section;
 account creation is also restricted by the API, so staff cannot create accounts
 or view the audit log.
 
-## Phase 4 API notes
+## Product prices and invoices
 
-- Product purchase and sale prices are optional. A purchase document records its
-  own line prices but does not silently overwrite the catalog price.
+- Enter supplier-invoice purchase cost as HT. The normal supplier pricing path
+  calculates sale HT from the selected margin (30% by default, or 35% below
+  100 TND), then calculates and displays customer TTC using the selected
+  product TVA rate. Both sale prices and that rate are saved with the product;
+  changing the purchase HT in product editing updates the preview immediately.
+- Assujetti/company invoices use the catalog sale HT and show TVA. Non-assujetti
+  invoices use the TTC price and do not show TVA. The selected product TVA rate
+  is the default line rate on a new document; if no rate is saved, the editable
+  19% default is used. The rate can be changed on the invoice line.
+- Products with unknown inherited cost and private/closing-stock purchases
+  retain their separate pricing paths. The private/closing-stock edit path
+  preserves both current sale prices.
+- A purchase document records its own line prices but does not silently
+  overwrite catalog prices.
 - Sales may be walk-in; purchases require a supplier. Sales reduce stock and
   purchases receive stock only when validated. Reversals/cancellations are
   audited and cannot make stock negative.
@@ -74,6 +89,9 @@ or view the audit log.
   columns: `internal_reference`, `designation`. Optional columns:
   `unit_code`, `brand`, `category`, `minimum_stock`, `purchase_price`,
   `sale_price`, and `notes`. Preview errors block the whole import.
+- The database/API also support `sale_price_ttc` and `sale_tax_rate`; the
+  current bulk-import template does not yet expose these columns. Use the
+  product pricing form to maintain the HT/TTC pair.
 - PDF rendering is optional. From `backend`, install it with
   `..\\.venv\\Scripts\\python.exe -m pip install -e ".[pdf]"`. The endpoint
   returns a clear service error if the renderer or native runtime is missing.
@@ -81,10 +99,16 @@ or view the audit log.
 ## Scope and limitations
 
 - The prototype is for local evaluation, not production deployment.
-- It does not import data from the legacy SQLite database.
-- The Phase 4 workflows are available through the API; dedicated workflow pages,
-  declarations exports, accountant-approved tax rules, synchronization,
-  backup/restore automation, and Tauri packaging remain future work.
+- The legacy SQLite database and vehicle catalogues have not been imported.
+- Dedicated pages for purchases, party management, payments, imports,
+  stocktakes, and reports; declarations exports; accountant-approved tax rules;
+  synchronization; backup/restore automation; and Tauri packaging remain
+  future work. Sales and quotes do have a browser workflow.
+- Migrations `0008_product_ttc_price` and `0009_product_sale_tax_rate` are
+  pending application to the existing local database (last recorded at
+  `0007_vehicle_fitments`). The launcher applies migrations on startup; make a
+  verified backup and follow the migration rehearsal plan before testing schema
+  upgrades on business data.
 - Review [the database proposal](docs/DATABASE_DESIGN.md) and
   [the migration report](docs/MIGRATION_REPORT.md) for design status and legacy
   data issues before using real business data.

@@ -17,6 +17,8 @@ export type Product = {
   unit_code: string | null;
   minimum_stock: string | null;
   sale_price: string | null;
+  sale_price_ttc: string | null;
+  sale_tax_rate: string | null;
   purchase_price: string | null;
   stock_quantity: string;
   vehicle_summaries: string[];

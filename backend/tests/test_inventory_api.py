@@ -527,6 +527,49 @@ def test_catalog_brands_categories_identifiers_and_margin_price_calculator(inven
     assert invalid_margin.status_code == 422
 
 
+def test_product_keeps_ht_and_ttc_sale_prices(inventory_client):
+    client, shop_id, unit_id = inventory_client
+    product = _create_product(
+        client,
+        shop_id,
+        unit_id,
+        purchase_price="50",
+        sale_price="67.500",
+        sale_price_ttc="80.325",
+        sale_tax_rate="19",
+    )
+    assert product["sale_price"] == "67.500"
+    assert product["sale_price_ttc"] == "80.325"
+    assert product["sale_tax_rate"] == "19.00"
+
+    updated = client.patch(
+        f"/api/products/{product['id']}?shop_id={shop_id}",
+        json={"sale_price_ttc": "83.025", "sale_tax_rate": "23"},
+    )
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["sale_price"] == "67.500"
+    assert updated.json()["sale_price_ttc"] == "83.025"
+    assert updated.json()["sale_tax_rate"] == "23.00"
+
+    changed_ht = client.patch(
+        f"/api/products/{product['id']}?shop_id={shop_id}",
+        json={"sale_price": "70"},
+    )
+    assert changed_ht.status_code == 200, changed_ht.text
+    assert changed_ht.json()["sale_price_ttc"] is None
+
+    invalid = client.patch(
+        f"/api/products/{product['id']}?shop_id={shop_id}",
+        json={"sale_price_ttc": "-0.001"},
+    )
+    assert invalid.status_code == 422
+    invalid_rate = client.patch(
+        f"/api/products/{product['id']}?shop_id={shop_id}",
+        json={"sale_tax_rate": "100.01"},
+    )
+    assert invalid_rate.status_code == 422
+
+
 def test_shop_scoping_and_token_validation(inventory_client):
     client, _, _ = inventory_client
     unknown_shop = uuid4()

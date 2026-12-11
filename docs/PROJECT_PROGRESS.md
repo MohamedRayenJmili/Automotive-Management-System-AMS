@@ -1,6 +1,6 @@
 # AMS project progress
 
-**Snapshot date:** 2026-12-10
+**Snapshot date:** 2026-12-11
 **Current state:** Phase 4 workflows, a vehicle-fitment catalog foundation, and
 an initial sales/quotes browser workflow are implemented.
 **Important:** This is a local prototype, not a production-ready business system.
@@ -13,7 +13,7 @@ checks remain in [roadmap.md](./roadmap.md).
 | Area | Status | Notes |
 |---|---|---|
 | Project architecture and database proposal | Complete; owner review remains | Modular monolith, FastAPI, PostgreSQL, React/Vite; see [DATABASE_DESIGN.md](./DATABASE_DESIGN.md). |
-| PostgreSQL foundation | Implemented; release hardening remains | Local PostgreSQL is at `0007_vehicle_fitments`; vehicle and fitment tables are empty. |
+| PostgreSQL foundation | Implemented; release hardening remains | Local PostgreSQL was at `0007_vehicle_fitments`; migrations `0008_product_ttc_price` and `0009_product_sale_tax_rate` add separate TTC price and tax-rate fields. Vehicle and fitment tables remain empty. |
 | Existing SQLite/legacy-app migration | Pending owner inputs | No source database has been migrated. Stock and historical business-record decisions remain open. |
 | Inventory prototype | Implemented | Product management, storage locations, stock ledger, balances, and movement history. |
 | Phase 4 shop-workflow APIs | Implemented and tested | Catalog, parties, sales, quotes, purchases, payments, stocktakes, imports, reports, audit, and optional PDF output. |
@@ -44,6 +44,21 @@ checks remain in [roadmap.md](./roadmap.md).
   validation.
 - The calculator distinguishes gross margin from markup and returns explicit
   tax-exclusive and tax-inclusive estimates.
+- Supplier-invoice product entry needs only purchase price HT and calculates
+  both sale price HT and sale price TTC. The normal supplier-invoice path is
+  selected by default in product creation and editing; typing/changing purchase
+  HT updates a live summary with purchase HT, sale HT, TTC, margin, and TVA.
+  Margin defaults to 35% below 100 TND and 30% otherwise. The TVA rate defaults
+  to 19% and is editable per product. The saved product fields are sale HT,
+  sale TTC, and the rate that links them.
+- Product edit has one purchase-price input. Saving unrelated product details
+  does not silently replace existing sale prices; changing purchase price,
+  margin, TVA rate, or an explicit HT override saves the recalculated pair.
+- Assujetti/company invoice and quote lines use the sale HT price and show the
+  selected TVA. Non-assujetti documents use the saved TTC price and show TTC
+  only. A new line defaults its TVA rate from the product. If an older product
+  has no TTC price, the workspace falls back to its existing sale price until
+  the owner enters/recalculates a paired price.
 
 ### Parties, sales, purchases, and payments
 
@@ -60,7 +75,8 @@ checks remain in [roadmap.md](./roadmap.md).
   paths. The standard supplier path suggests 35% markup below 100 TND or 30%
   otherwise, plus a configurable TVA preview; staff can override suggested
   prices. Product rows show their stock locations and offer a direct stock
-  placement action.
+  placement action. Invoice/quote lines can be added to a draft before stock is
+  placed; issuing an invoice still enforces available stock.
 - Assujetti documents accept explicit per-line TVA rates and display HT/TVA;
   non-assujetti documents reject TVA rates and display TTC only. Payment method
   is independent of the operator-selected remise; selected methods are recorded
@@ -100,8 +116,10 @@ checks remain in [roadmap.md](./roadmap.md).
 - Added a French A4 invoice/quote layout based on the provided paper example.
   Successful invoice PDF exports are recorded; subsequent invoice exports
   receive a full-page `DUPLICATA` watermark.
-- Product catalog prices are manually maintained. Purchase documents preserve
-  their own line prices but do not silently overwrite the catalog price.
+- Product prices are stored in the catalog as an HT/TTC pair and can be
+  calculated from purchase HT; manual HT overrides remain available. Purchase
+  documents preserve their own line prices but do not silently overwrite the
+  catalog price.
 
 ### Vehicle compatibility catalog
 
@@ -118,22 +136,30 @@ checks remain in [roadmap.md](./roadmap.md).
   text.
 - Added migration `0007_vehicle_fitments`; it creates schema only. No vehicles,
   product fitments, ABSEL records, or other catalog data were inserted.
+- Added migration `0008_product_ttc_price` to retain the calculated TTC sale
+  price alongside the HT catalog price. Existing catalog rows are not assigned
+  an inferred TTC value; the new field stays nullable until a user reviews and
+  saves a product's price pair.
+- Added migration `0009_product_sale_tax_rate` to retain the tax rate associated
+  with each product's HT/TTC price pair. Existing rows are not backfilled with
+  an assumed rate.
 
 ### Database, tests, and documentation
 
 - Applied migration `0006_tax_and_settlement` locally; earlier migrations
-  support quote document numbering and permissions. The current local schema is
-  at `0007_vehicle_fitments`.
+  support quote document numbering and permissions. The latest local schema
+  previously recorded is `0007_vehicle_fitments`; migrations `0008` and `0009`
+  are pending application.
 - Added a permission correction migration: administrators receive all Phase 4
   permissions; staff do not receive audit-log access.
 - Added API tests for catalog uniqueness and identifiers, pricing, document
   rounding/numbering, stock effects and reversals, payments, party types,
   stocktakes, imports, PDF handling, reporting, and staff authorization.
 - Final verification for this snapshot:
-  - **29 tests passed, 1 skipped**.
+  - **30 tests passed, 1 skipped**.
   - Ruff lint passed for the application, tests, and new migration.
-  - Alembic offline SQL generation and local upgrade passed; revision is
-    `0007_vehicle_fitments`. Both new catalog tables contain zero rows.
+  - Alembic offline SQL generation passed through `0009_product_sale_tax_rate`;
+    the new migrations have not yet been applied to the local database.
   - Frontend TypeScript/Vite production build passed.
 - Updated [README.md](../README.md), [development.md](./development.md), and
   [roadmap.md](./roadmap.md).
@@ -158,15 +184,16 @@ checks remain in [roadmap.md](./roadmap.md).
    uses on-hand quantity multiplied by the manually maintained product purchase
    price. FIFO, weighted-average costing, and shop-specific cost layers are not
    implemented.
-5. **Tax and invoice compliance is not certified.** The interface does not
-   assume a TVA rate; rates are entered per line for assujetti documents. The
-   operator-selected remise and 10% minimum markup are implemented against the
-   stored product purchase price, which must stay current and use the same HT or
-   TTC basis as the document. For inherited stock with unknown cost, discounts
-   are blocked but no-remise sales are permitted with a warning because profit
-   cannot be verified. Tax treatment, discounts, stamp amounts, document
-   wording, numbering, and report totals need validation with the shop's
-   accountant before business use.
+5. **Tax and invoice compliance is not certified.** Product pricing defaults
+   the editable TTC calculation rate to 19%; the rate used on each assujetti
+   document line is visible/editable and defaults from the product where
+   available. Accountant confirmation is still required for actual product tax
+   classifications, applicable rates, stamp amounts, discounts, document
+   wording, numbering, and report totals. The operator-selected remise and 10%
+   minimum markup are implemented against the stored purchase price, which must
+   stay current and use the same HT/TTC basis as the document. For inherited
+   stock with unknown cost, discounts are blocked but no-remise sales are
+   permitted with a warning because profit cannot be verified.
 6. **PDF rendering depends on an optional package and platform runtime.** The
    missing-renderer path and API response were tested; install and verify the
    optional renderer on the target Windows machine before relying on real PDFs.
@@ -207,14 +234,15 @@ import catalog or legacy business data as part of routine development.
 
 ### Work package A: Setup, migration, and CI hardening
 
-1. Keep the current local database at `0007_vehicle_fitments`; before testing
-   upgrades or downgrades, create a disposable PostgreSQL database and a
-   verified backup. Never test destructive downgrade operations on the shop's
-   working database.
+1. The last recorded local database revision is `0007_vehicle_fitments`.
+   Before testing the pending `0008_product_ttc_price` and
+   `0009_product_sale_tax_rate` upgrades or any
+   downgrades, create a disposable PostgreSQL database and a verified backup.
+   Never test destructive downgrade operations on the shop's working database.
 2. Rehearse a clean install through all Alembic revisions, including the
-   `0006` → `0007` upgrade. Check foreign keys, tenant boundaries, indexes,
-   OEM-reference uniqueness behavior, backup/restore, and that migrations do
-   not seed catalog data.
+   `0006` → `0007`, `0007` → `0008`, and `0008` → `0009` upgrades. Check
+   foreign keys, tenant boundaries, indexes, OEM-reference uniqueness
+   behavior, backup/restore, and that migrations do not seed catalog data.
 3. Configure Alembic's schema-aware comparison. The current `alembic check`
    invocation does not include non-default schemas and therefore reports
    existing tables as new; make the drift check compare `core`, `catalog`,

@@ -68,8 +68,13 @@ class Product(Base):
         UniqueConstraint("organization_id", "id", name="uq_products_org_id"),
         CheckConstraint(
             "(purchase_price IS NULL OR purchase_price >= 0) AND "
-            "(sale_price IS NULL OR sale_price >= 0)",
+            "(sale_price IS NULL OR sale_price >= 0) AND "
+            "(sale_price_ttc IS NULL OR sale_price_ttc >= 0)",
             name="ck_products_nonnegative_prices",
+        ),
+        CheckConstraint(
+            "sale_tax_rate IS NULL OR sale_tax_rate BETWEEN 0 AND 100",
+            name="ck_products_sale_tax_rate",
         ),
         {"schema": "catalog"},
     )
@@ -85,6 +90,8 @@ class Product(Base):
     minimum_stock: Mapped[float | None] = mapped_column(Numeric(18, 3))
     purchase_price: Mapped[Decimal | None] = mapped_column(Numeric(18, 3))
     sale_price: Mapped[Decimal | None] = mapped_column(Numeric(18, 3))
+    sale_price_ttc: Mapped[Decimal | None] = mapped_column(Numeric(18, 3))
+    sale_tax_rate: Mapped[Decimal | None] = mapped_column(Numeric(5, 2))
     notes: Mapped[str | None] = mapped_column(String)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     created_at: Mapped[datetime] = mapped_column(nullable=False, default=utc_now)

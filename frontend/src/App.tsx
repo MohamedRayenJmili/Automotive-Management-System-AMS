@@ -605,7 +605,7 @@ function ProductTable(props: {
   if (props.products.length === 0) return <EmptyState title="No products found" text="Try another search or add your first product." />;
   return <div className="table-scroll">
     <table>
-      <thead><tr><th>Product</th><th>Brand</th><th>Locations</th><th className="align-right">Purchase (TND)</th><th className="align-right">Sale (TND)</th><th className="align-right">Available</th><th>Status</th>{(props.onEdit || props.onManageFitments || props.onPlaceStock) && <th></th>}</tr></thead>
+      <thead><tr><th>Product</th><th>Brand</th><th>Locations</th><th className="align-right">Purchase (TND)</th><th className="align-right">Sale HT / TTC (TND)</th><th className="align-right">Available</th><th>Status</th>{(props.onEdit || props.onManageFitments || props.onPlaceStock) && <th></th>}</tr></thead>
       <tbody>{props.products.map((product) => {
         const low = product.minimum_stock !== null && Number(product.stock_quantity) <= Number(product.minimum_stock);
         const placements = props.balances.filter((balance) => balance.product_id === product.id && Number(balance.quantity) > 0);
@@ -614,7 +614,10 @@ function ProductTable(props: {
           <td>{product.brand_name ?? <span className="muted">—</span>}</td>
           <td>{placements.length ? placements.map((placement) => <span className="product-placement" key={placement.location_id}>{placement.location_code} · {numberFormat.format(Number(placement.quantity))}</span>) : <span className="muted">Not placed</span>}</td>
           <td className="align-right quantity">{product.purchase_price === null ? <span className="status-low">Not set</span> : priceFormat.format(Number(product.purchase_price))}</td>
-          <td className="align-right quantity">{product.sale_price === null ? "—" : priceFormat.format(Number(product.sale_price))}</td>
+          <td className="align-right quantity">
+            {product.sale_price === null ? "—" : `${priceFormat.format(Number(product.sale_price))} HT`}
+            {product.sale_price_ttc !== null && <span className="cell-subtitle">{priceFormat.format(Number(product.sale_price_ttc))} TTC</span>}
+          </td>
           <td className="align-right quantity">{numberFormat.format(Number(product.stock_quantity))} <span className="unit-label">{product.unit_code}</span></td>
           <td><span className={`status-pill ${low ? "status-low" : "status-active"}`}><span />{low ? "Low stock" : "In stock"}</span></td>
           {(props.onEdit || props.onManageFitments || props.onPlaceStock) && <td className="align-right product-row-actions">
@@ -920,12 +923,31 @@ function suggestedSupplierPrice(
 ) {
   const cost = Number(purchasePrice);
   const vat = Number(vatRate);
-  if (!purchasePrice || !Number.isFinite(cost) || !Number.isFinite(vat)) return null;
+  if (
+    !purchasePrice.trim() ||
+    !vatRate.trim() ||
+    !Number.isFinite(cost) ||
+    !Number.isFinite(vat)
+  ) return null;
   const saleHt = roundPrice(cost * (1 + marginPercent / 100));
   return {
     ht: saleHt,
     ttc: roundPrice(saleHt * (1 + vat / 100)),
   };
+}
+
+function salePriceIncludingTax(salePriceHt: string, vatRate: string) {
+  const saleHt = Number(salePriceHt);
+  const vat = Number(vatRate);
+  if (
+    !salePriceHt.trim() ||
+    !vatRate.trim() ||
+    !Number.isFinite(saleHt) ||
+    !Number.isFinite(vat) ||
+    vat < 0 ||
+    vat > 100
+  ) return null;
+  return roundPrice(saleHt * (1 + vat / 100)).toFixed(3);
 }
 
 async function ensureBrandId(
@@ -957,26 +979,36 @@ function ProductForm(props: {
   onBrandCreated: (brand: Brand) => void;
   onSaved: () => Promise<void>;
 }) {
-  const [scenario, setScenario] = useState<ProductPricingScenario>("inherited");
+  const [scenario, setScenario] = useState<ProductPricingScenario>("supplier");
   const [purchasePrice, setPurchasePrice] = useState("");
+  const [salePriceOverride, setSalePriceOverride] = useState("");
   const [marginText, setMarginText] = useState("35");
   const [customMargin, setCustomMargin] = useState(false);
   const [vatRate, setVatRate] = useState("19");
   const marginPercent = customMargin ? Number(marginText) : defaultMargin(purchasePrice);
   const suggested = suggestedSupplierPrice(purchasePrice, marginPercent, vatRate);
+  const calculatedSalePriceHt = salePriceOverride.trim() || suggested?.ht.toFixed(3) || "";
+  const displayedSalePriceHt = scenario === "supplier"
+    ? calculatedSalePriceHt
+    : salePriceOverride.trim();
+  const displayedSalePriceTtc = salePriceIncludingTax(displayedSalePriceHt, vatRate);
 
   return <FormShell submitLabel="Create product" onSubmit={async (event) => {
     const data = new FormData(event.currentTarget);
     const purchase = purchasePrice.trim();
-    const saleOverride = String(data.get("sale_price") ?? "").trim();
+    const saleOverride = salePriceOverride.trim();
     if (scenario !== "inherited" && (!purchase || !Number.isFinite(Number(purchase)))) {
       throw new Error("Enter a valid purchase price for this purchase type.");
     }
+    if (!vatRate.trim() || !Number.isFinite(Number(vatRate)) ||
+        Number(vatRate) < 0 || Number(vatRate) > 100) {
+      throw new Error("TVA rate must be between 0 and 100.");
+    }
     if (scenario === "supplier" && (
-      !Number.isFinite(marginPercent) || marginPercent < 0 || marginPercent > 100 ||
-      !Number.isFinite(Number(vatRate)) || Number(vatRate) < 0 || Number(vatRate) > 100
+      (customMargin && !marginText.trim()) ||
+      !Number.isFinite(marginPercent) || marginPercent < 0 || marginPercent > 100
     )) {
-      throw new Error("Margin and TVA rate must be between 0 and 100.");
+      throw new Error("Margin must be between 0 and 100.");
     }
     const salePrice = scenario === "supplier"
       ? saleOverride || (suggested ? suggested.ht.toFixed(3) : "")
@@ -1002,6 +1034,8 @@ function ProductForm(props: {
         minimum_stock: data.get("minimum_stock") || null,
         purchase_price: scenario === "inherited" ? null : purchase,
         sale_price: salePrice,
+        sale_price_ttc: salePriceIncludingTax(salePrice, vatRate),
+        sale_tax_rate: vatRate,
       }),
     });
     await props.onSaved();
@@ -1038,14 +1072,29 @@ function ProductForm(props: {
           }} />
           <small>Defaults to 35% below 100 TND, otherwise 30%.</small>
         </label>
-        <label>TVA rate for price estimate (%)
-          <input type="number" min="0" max="100" step="0.01" value={vatRate} onChange={(event) => setVatRate(event.target.value)} />
-        </label>
-        {suggested && <p className="muted price-suggestion">Suggested sale price: {priceFormat.format(suggested.ht)} HT / {priceFormat.format(suggested.ttc)} TTC. The saved catalogue sale price is HT.</p>}
       </>
     )}
-    <label>{scenario === "supplier" ? "Sale price HT override" : "Sale price"}
-      <input name="sale_price" type="number" min="0" step="0.001" required={scenario !== "supplier"} placeholder={scenario === "supplier" && suggested ? suggested.ht.toFixed(3) : ""} />
+    <label>TVA rate for price calculation (%)
+      <input type="number" min="0" max="100" step="0.01" value={vatRate} onChange={(event) => setVatRate(event.target.value)} />
+    </label>
+    {displayedSalePriceHt && (
+      <div className="muted price-suggestion" role="status">
+        <strong>Sale prices (TND)</strong>
+        <span>{priceFormat.format(Number(displayedSalePriceHt))} HT</span>
+        {displayedSalePriceTtc !== null && (
+          <span>{priceFormat.format(Number(displayedSalePriceTtc))} TTC at {vatRate}% TVA</span>
+        )}
+        {scenario === "supplier" && purchasePrice && (
+          <small>
+            Purchase price: {priceFormat.format(Number(purchasePrice))} TND HT ·
+            margin: {marginPercent}%.
+          </small>
+        )}
+        <small>Invoices for companies use HT; non-assujetti invoices use TTC. Enter the purchase price HT and AMS calculates both sale prices.</small>
+      </div>
+    )}
+    <label>{scenario === "supplier" ? "Optional sale price HT override" : "Sale price HT"}
+      <input name="sale_price" type="number" min="0" step="0.001" required={scenario !== "supplier"} value={salePriceOverride} onChange={(event) => setSalePriceOverride(event.target.value)} placeholder={scenario === "supplier" && suggested ? suggested.ht.toFixed(3) : ""} />
       {scenario === "supplier" && <small>Leave blank to use the calculated HT price; you can override it.</small>}
     </label>
     <p className="muted">After saving, use “Place stock” to record the quantity and shelf/bin location.</p>
@@ -1060,38 +1109,57 @@ function ProductPriceForm(props: {
   onBrandCreated: (brand: Brand) => void;
   onSaved: () => Promise<void>;
 }) {
-  const [scenario, setScenario] = useState<ProductPricingScenario>("manual");
+  const [scenario, setScenario] = useState<ProductPricingScenario>("supplier");
   const [purchasePrice, setPurchasePrice] = useState(props.product.purchase_price ?? "");
-  const [salePrice, setSalePrice] = useState(props.product.sale_price ?? "");
+  const [salePrice, setSalePrice] = useState("");
   const [marginText, setMarginText] = useState("35");
   const [customMargin, setCustomMargin] = useState(false);
-  const [vatRate, setVatRate] = useState("19");
+  const [vatRate, setVatRate] = useState(props.product.sale_tax_rate ?? "19");
+  const [pricingChanged, setPricingChanged] = useState(false);
+  const [recalculateSaleHt, setRecalculateSaleHt] = useState(false);
   const marginPercent = customMargin ? Number(marginText) : defaultMargin(purchasePrice);
   const suggested = suggestedSupplierPrice(purchasePrice, marginPercent, vatRate);
+  const supplierSalePrice = salePrice.trim() ||
+    (recalculateSaleHt ? suggested?.ht.toFixed(3) : props.product.sale_price) ||
+    suggested?.ht.toFixed(3) || "";
+  const supplierSalePriceTtc = salePriceIncludingTax(supplierSalePrice, vatRate);
 
   return <FormShell submitLabel="Save prices" onSubmit={async (event) => {
     const data = new FormData(event.currentTarget);
     const updates: Record<string, string | null> = {
       description: String(data.get("description") ?? "").trim() || null,
     };
-    if (scenario !== "private") {
-      updates.purchase_price = scenario === "inherited" ? null : purchasePrice || null;
-    } else {
+    if (scenario === "inherited") {
+      updates.purchase_price = null;
+    } else if (scenario === "private") {
       if (!purchasePrice || !Number.isFinite(Number(purchasePrice))) {
         throw new Error("Enter a valid purchase price for this no-TVA purchase.");
       }
       updates.purchase_price = purchasePrice;
+    } else {
+      updates.purchase_price = purchasePrice || null;
     }
     if (scenario === "manual" || scenario === "inherited") {
+      if (!vatRate.trim() || !Number.isFinite(Number(vatRate)) ||
+          Number(vatRate) < 0 || Number(vatRate) > 100) {
+        throw new Error("TVA rate must be between 0 and 100.");
+      }
       updates.sale_price = salePrice || null;
+      updates.sale_price_ttc = salePriceIncludingTax(salePrice, vatRate);
+      updates.sale_tax_rate = vatRate;
     } else if (scenario === "supplier") {
-      if (!purchasePrice || !Number.isFinite(marginPercent) || marginPercent < 0 ||
+      if (!purchasePrice || (customMargin && !marginText.trim()) ||
+          !Number.isFinite(marginPercent) || marginPercent < 0 ||
           marginPercent > 100 || !Number.isFinite(Number(vatRate)) ||
           Number(vatRate) < 0 || Number(vatRate) > 100) {
         throw new Error("Enter valid purchase, margin, and TVA values.");
       }
       updates.purchase_price = purchasePrice;
-      updates.sale_price = salePrice || (suggested ? suggested.ht.toFixed(3) : null);
+      if (pricingChanged) {
+        updates.sale_price = supplierSalePrice || null;
+        updates.sale_price_ttc = supplierSalePriceTtc;
+        updates.sale_tax_rate = vatRate;
+      }
     }
     const brandId = await ensureBrandId(
       props.token,
@@ -1124,6 +1192,8 @@ function ProductPriceForm(props: {
         const nextScenario = event.target.value as ProductPricingScenario;
         setScenario(nextScenario);
         setSalePrice(nextScenario === "supplier" ? "" : props.product.sale_price ?? "");
+        setPricingChanged(nextScenario === "supplier");
+        setRecalculateSaleHt(nextScenario === "supplier");
       }}>
         <option value="manual">Manual / inherited stock</option>
         <option value="private">Private / closing stock — update cost, keep sale price</option>
@@ -1132,7 +1202,13 @@ function ProductPriceForm(props: {
     </label>
     {scenario !== "inherited" && (
       <label>{scenario === "supplier" ? "Purchase price HT" : "Purchase price"}
-        <input type="number" min="0" step="0.001" value={purchasePrice} onChange={(event) => setPurchasePrice(event.target.value)} />
+        <input type="number" min="0" step="0.001" value={purchasePrice} onChange={(event) => {
+          setPurchasePrice(event.target.value);
+          if (scenario === "supplier") {
+            setPricingChanged(true);
+            setRecalculateSaleHt(true);
+          }
+        }} />
       </label>
     )}
     {scenario === "inherited" && <p className="muted">Purchase cost will be marked unknown. Sales can proceed without a remise, but profit cannot be verified.</p>}
@@ -1143,29 +1219,69 @@ function ProductPriceForm(props: {
           <input type="number" min="0" max="100" step="0.01" value={customMargin ? marginText : defaultMargin(purchasePrice)} onChange={(event) => {
             setMarginText(event.target.value);
             setCustomMargin(true);
+            setPricingChanged(true);
+            setRecalculateSaleHt(true);
           }} />
           <small>Defaults to 35% below 100 TND, otherwise 30%.</small>
         </label>
-        <label>TVA rate for price estimate (%)
-          <input type="number" min="0" max="100" step="0.01" value={vatRate} onChange={(event) => setVatRate(event.target.value)} />
-        </label>
-        {suggested && <p className="muted price-suggestion">Suggested sale price: {priceFormat.format(suggested.ht)} HT / {priceFormat.format(suggested.ttc)} TTC.</p>}
-        <label>Sale price HT override
-          <input type="number" min="0" step="0.001" value={salePrice} onChange={(event) => setSalePrice(event.target.value)} placeholder={suggested?.ht.toFixed(3) ?? ""} />
+        <label>Optional sale price HT override
+          <input type="number" min="0" step="0.001" value={salePrice} onChange={(event) => {
+            setSalePrice(event.target.value);
+            setPricingChanged(true);
+            setRecalculateSaleHt(false);
+          }} placeholder={suggested?.ht.toFixed(3) ?? ""} />
           <small>Leave blank to use the calculated HT price.</small>
         </label>
       </>
     )}
-    {scenario === "manual" && (
+    {scenario !== "private" && scenario !== "supplier" && (
       <>
-        <label>Purchase price<input name="purchase_price" type="number" min="0" step="0.001" value={purchasePrice} onChange={(event) => setPurchasePrice(event.target.value)} /></label>
-        <label>Sale price<input name="sale_price" type="number" min="0" step="0.001" value={salePrice} onChange={(event) => setSalePrice(event.target.value)} /></label>
+        <label>TVA rate for price calculation (%)
+          <input type="number" min="0" max="100" step="0.01" value={vatRate} onChange={(event) => setVatRate(event.target.value)} />
+        </label>
+        <label>Sale price HT
+          <input type="number" min="0" step="0.001" value={salePrice} onChange={(event) => setSalePrice(event.target.value)} />
+        </label>
+        {salePrice && (
+          <div className="muted price-suggestion" role="status">
+            <strong>Sale prices (TND)</strong>
+            <span>{priceFormat.format(Number(salePrice))} HT</span>
+            <span>{priceFormat.format(Number(salePriceIncludingTax(salePrice, vatRate)))} TTC at {vatRate}% TVA</span>
+            <small>Invoices for companies use HT; non-assujetti invoices use TTC.</small>
+          </div>
+        )}
       </>
     )}
-    {scenario === "inherited" && (
-      <label>Sale price<input name="sale_price" type="number" min="0" step="0.001" value={salePrice} onChange={(event) => setSalePrice(event.target.value)} /></label>
+    {scenario === "supplier" && (
+      <label>TVA rate for price calculation (%)
+        <input type="number" min="0" max="100" step="0.01" value={vatRate} onChange={(event) => {
+          setVatRate(event.target.value);
+          setPricingChanged(true);
+        }} />
+      </label>
     )}
-    <p className="muted">Use the same HT/TTC basis for purchase and sale prices. Use “Place stock” to set the product’s shelf/bin quantities.</p>
+    {scenario === "supplier" && suggested && (
+      <div className="muted price-suggestion" role="status" aria-live="polite">
+        <strong>Calculated sale prices</strong>
+        <span>Purchase: {priceFormat.format(Number(purchasePrice))} TND HT</span>
+        <span>Sale: {priceFormat.format(Number(supplierSalePrice))} TND HT</span>
+        {supplierSalePriceTtc !== null && (
+          <span>Customer price: {priceFormat.format(Number(supplierSalePriceTtc))} TND TTC</span>
+        )}
+        <small>{marginPercent}% margin · {vatRate}% TVA. Changing purchase HT recalculates both sale prices immediately.</small>
+      </div>
+    )}
+    {scenario === "private" && (
+      <>
+        <p className="muted">The current HT and TTC sale prices are preserved for this no-TVA purchase.</p>
+        <div className="muted price-suggestion">
+          <strong>Current sale prices (TND)</strong>
+          <span>{props.product.sale_price === null ? "HT price not set" : `${priceFormat.format(Number(props.product.sale_price))} HT`}</span>
+          <span>{props.product.sale_price_ttc === null ? "TTC price not set" : `${priceFormat.format(Number(props.product.sale_price_ttc))} TTC`}</span>
+        </div>
+      </>
+    )}
+    <p className="muted">Use “Place stock” to set the product’s shelf/bin quantities.</p>
   </FormShell>;
 }
 

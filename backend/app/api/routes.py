@@ -308,6 +308,8 @@ def _product_read(
         minimum_stock=product.minimum_stock,
         purchase_price=product.purchase_price,
         sale_price=product.sale_price,
+        sale_price_ttc=product.sale_price_ttc,
+        sale_tax_rate=product.sale_tax_rate,
         notes=product.notes,
         is_active=product.is_active,
         stock_quantity=stock_quantity
@@ -462,6 +464,8 @@ def create_product(
         minimum_stock=payload.minimum_stock,
         purchase_price=payload.purchase_price,
         sale_price=payload.sale_price,
+        sale_price_ttc=payload.sale_price_ttc,
+        sale_tax_rate=payload.sale_tax_rate,
         notes=payload.notes,
     )
     session.add(product)
@@ -525,6 +529,9 @@ def update_product(
     if product is None:
         raise HTTPException(status_code=404, detail="Product not found.")
     updates = payload.model_dump(exclude_unset=True)
+    if "sale_price" in updates and "sale_price_ttc" not in updates:
+        updates["sale_price_ttc"] = None
+        updates["sale_tax_rate"] = None
     for relationship_name, model in (("brand_id", Brand), ("category_id", Category)):
         related_id = updates.get(relationship_name)
         if (

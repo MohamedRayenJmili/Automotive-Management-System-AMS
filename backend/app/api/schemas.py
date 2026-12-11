@@ -62,6 +62,10 @@ class ProductCreate(BaseModel):
     minimum_stock: Decimal | None = Field(default=None, ge=0, max_digits=18, decimal_places=3)
     purchase_price: Decimal | None = Field(default=None, ge=0, max_digits=18, decimal_places=3)
     sale_price: Decimal | None = Field(default=None, ge=0, max_digits=18, decimal_places=3)
+    sale_price_ttc: Decimal | None = Field(default=None, ge=0, max_digits=18, decimal_places=3)
+    sale_tax_rate: Decimal | None = Field(
+        default=None, ge=0, le=100, max_digits=5, decimal_places=2
+    )
     notes: str | None = None
 
     @field_validator("internal_reference", "designation")
@@ -81,6 +85,10 @@ class ProductUpdate(BaseModel):
     minimum_stock: Decimal | None = Field(default=None, ge=0, max_digits=18, decimal_places=3)
     purchase_price: Decimal | None = Field(default=None, ge=0, max_digits=18, decimal_places=3)
     sale_price: Decimal | None = Field(default=None, ge=0, max_digits=18, decimal_places=3)
+    sale_price_ttc: Decimal | None = Field(default=None, ge=0, max_digits=18, decimal_places=3)
+    sale_tax_rate: Decimal | None = Field(
+        default=None, ge=0, le=100, max_digits=5, decimal_places=2
+    )
     notes: str | None = None
     is_active: bool | None = None
 
@@ -107,6 +115,8 @@ class ProductRead(BaseModel):
     minimum_stock: Decimal | None
     purchase_price: Decimal | None
     sale_price: Decimal | None
+    sale_price_ttc: Decimal | None
+    sale_tax_rate: Decimal | None
     notes: str | None
     is_active: bool
     stock_quantity: Decimal = Decimal("0")

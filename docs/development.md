@@ -64,40 +64,53 @@ Imports require `internal_reference` and `designation`; optional columns are
 and `notes`. CSV decimal values use a dot. The entire import is rejected when
 any row has an error.
 
-Tax rates and stamp amounts have no assumed defaults. Reports are management
-summaries and are not certified tax declarations. Valuation uses current product
-purchase prices as an estimate, excluding unpriced quantities; it does not
-implement FIFO or weighted-average accounting. Product purchase prices remain
-manually maintained and are not overwritten by purchase documents.
+The product price calculator and new document lines use an editable 19% TVA
+default; this is a working default, not a legal classification or accountant
+approval. Product sale HT, TTC, and the associated rate are retained together.
+Product cost is maintained in the catalog and is not overwritten by purchase
+documents. Stamp amount starts at zero and can be changed per document. Reports
+are management summaries, not certified tax declarations. Valuation uses
+current product purchase prices as an estimate, excluding unpriced quantities;
+it does not implement FIFO or weighted-average accounting.
 
-For each sale or quote, the web workspace lets the operator select **assujetti**
-(entered prices are HT; line TVA rates are entered explicitly) or **non
-assujetti** (entered prices are TTC; TVA rates are rejected and the PDF shows
-TTC only). No statutory TVA rate is preselected. The operator chooses a remise
-percentage independently of the payment method. At validation, every sale and
+For each sale or quote, the web workspace lets the operator select
+**assujetti** (the document uses sale HT and displays TVA) or
+**non-assujetti** (the document uses sale TTC and shows TTC only). New document
+lines default to the product TVA rate, or to the editable 19% default if no
+rate is saved. The rate remains editable on each assujetti line. The operator
+chooses a remise independently of payment method. At validation, every sale and
 quote must retain at least 10% markup over the stored purchase price on each
-line. Documents are blocked if the discount would breach that floor. For
-assujetti, profit is checked before TVA; for non-assujetti it is checked
-against the TTC amount. Keep purchase and sale prices on the same HT/TTC basis.
-If the purchase cost is unknown (such as inherited opening stock), a no-remise
-sale is allowed with an explicit warning; the system blocks any remise until
-the cost is recorded because the minimum profit cannot be verified. A selected
-payment method records full payment during invoice validation; unpaid/on-account
-sales have no automatic payment.
+line; documents are blocked if the discount breaches that floor. If the
+purchase cost is unknown (such as inherited opening stock), a no-remise sale is
+allowed with an explicit warning; any remise is blocked until the cost is
+recorded because the minimum profit cannot be verified. A selected payment
+method records full payment during invoice validation; unpaid/on-account sales
+have no automatic payment.
 Quotes never create payments or stock movements. These are implementation
 rules, not confirmation of legal/accounting compliance; have an accountant
 confirm them before operational use.
 
 Product creation and editing support a full description and manufacturer
 brand. The price form distinguishes inherited stock with unknown cost,
-private/closing-stock purchases with no TVA (update cost and preserve an
-existing sale price), and supplier-invoice purchases with HT cost. Supplier
-invoices suggest a sale price using 35% markup below 100 TND or 30% otherwise,
-then calculate a TTC preview using a configurable 19% TVA rate; the suggested
-HT price can be overridden. Maintain the purchase price as costs change:
-purchase documents preserve their line prices but do not silently overwrite
-the product's stored purchase price. The product list shows storage locations
-and lets staff open a stock-receipt form for a specific product.
+private/closing-stock purchases with no TVA (update cost and preserve both
+existing sale prices), and supplier-invoice purchases with HT cost. The
+supplier-invoice path is the default: entering purchase HT immediately previews
+the suggested sale HT at 35% margin below 100 TND or 30% otherwise, plus the
+sale TTC calculated with the selected product TVA rate. The operator may
+override sale HT; TTC is recalculated from that override. Editing product
+details alone does not silently overwrite current prices; changing purchase HT,
+margin, TVA rate, or the HT override saves the new price pair. Product editing
+shows one purchase-price field. Purchase documents preserve their line prices
+but do not silently overwrite the product's stored purchase price. The product
+list shows locations and both saved sale prices, and lets staff open a
+stock-receipt form for a specific product.
+
+The database was last recorded at Alembic revision
+`0007_vehicle_fitments`; revisions `0008_product_ttc_price` and
+`0009_product_sale_tax_rate` are pending locally. `scripts/setup-postgres.ps1`
+and the app launcher upgrade to the current migration head. Rehearse upgrades
+on a disposable database and verify backups before applying them to business
+data.
 
 PDF generation loads WeasyPrint lazily. Validated invoices, quotes, and purchase
 documents use the French A4 print layout. Re-exporting a sales invoice after its
